@@ -117,7 +117,9 @@ Only projects the caller can open are ever returned. In order:
 
 1. **Sticky binding**: the caller's own workspace at `machine_id` + `path`
    (exact). Without `machine_id`, any of the caller's workspaces whose path
-   matches case- and slash-insensitively.
+   matches case- and slash-insensitively. A bound project that has no
+   canonical URL / root commit yet (created by name, then linked) adopts the
+   ones in the request, so teammates' checkouts of that repository match it.
 2. Normalized `canonical_url` (`git@github.com:Acme/App.git` = `https://github.com/acme/app`).
 3. `root_commit`.
 4. `folder_name`, only when neither URL nor root commit was given.
@@ -133,7 +135,7 @@ most recently active.
 
 | Method & path | Body | Who | Success |
 | --- | --- | --- | --- |
-| `GET /projects/{id}/members` | | project member | `200 {"items": [{"user_id", "role"}], "count"}` (explicit members + creator) |
+| `GET /projects/{id}/members` | | project member | `200 {"items": [{"user_id", "role", "name", "email"}], "count"}` (explicit members + creator; `name`/`email` when known) |
 | `POST /projects/{id}/members` | `{"email": "a@b.dev", "role"?: "ADMIN|EDITOR|VIEWER"}` or `{"user_id": "uuid", "role"?}` | `member:invite` (`ADMIN`+); adding an `ADMIN` needs `my_role` ≥ `ADMIN` | existing account: `201 {"project_id", "user_id", "role", "added": true, "invited": false}`; no account: `201 {"invited": true, "added": false, "email_sent": bool, "invite": Invite}` |
 | `PUT /projects/{id}/members/{userId}/role` | `{"role": "ADMIN|EDITOR|VIEWER|<custom>"}` | `member:manage` | `200 {"project_id", "user_id", "role"}` |
 | `DELETE /projects/{id}/members` | `{"user_id": "uuid"}` | `member:manage` | `200 {"project_id", "user_id", "revoked": true}`; creator → 409 |
@@ -200,7 +202,7 @@ IDs may also be passed as `id`.
 | `orgs.delete` | `org_id`, `confirm: true` (required) | `DELETE /orgs/{id}` |
 | `orgs.leave` | `org_id` | `POST /orgs/{id}/leave` |
 | `orgs.member_add` | `org_id`, `email` or `user_id`, `role?` | `POST /orgs/{id}/members` |
-| `workspaces.attach` | `path` (a monitored folder), `project_id` | local, see below |
+| `workspaces.attach` | `path`, `project_id`, `add?`, `confirm?` | local, see below |
 
 Existing methods unchanged: `orgs.list`, `orgs.create`, `orgs.get`,
 `orgs.member_role`, `orgs.member_remove`, `orgs.invite_create`, `orgs.invites`,
@@ -213,9 +215,13 @@ folder's workspace against that project (the server keeps it as the folder's
 sticky binding), restarts capture so the folder uploads there (pause state is
 kept), and returns that folder's `workspace_details` row.
 
-Errors (`ok: false`): folder not in the monitored list ("Nexus isn't monitoring
-… yet"), not signed in, or "you don't have access to that project…" when the
-server refuses (403).
+With `add: true` (requires `confirm: true`, the person's capture consent) a
+folder that isn't monitored yet is linked first and then added to the
+monitored list, so capture never resolves it to a project of its own.
+
+Errors (`ok: false`): folder not in the monitored list without `add` ("Nexus
+isn't monitoring … yet"), not signed in, or "you don't have access to that
+project…" when the server refuses (403).
 
 ### Capture status (`capture.configure` / status result)
 
