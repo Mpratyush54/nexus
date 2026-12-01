@@ -218,3 +218,52 @@ func TestProjectTeamsPostgres(t *testing.T) {
 		t.Fatal("deleted project resolved")
 	}
 }
+
+// A project made by name and then linked to a folder takes the folder's git
+// identity on the next resolve of that folder, so a teammate's checkout of
+// the same repository resolves to it (not to a new project of their own).
+func TestLinkedProjectAdoptsFolderIdentityPostgres(t *testing.T) {
+	dsn := testPostgresDSN(t)
+	ctx := t.Context()
+	s, err := NewPostgresStore(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	if err := s.RunMigrations(ctx, "../../migrations"); err != nil {
+		t.Fatal(err)
+	}
+	stamp := time.Now().UnixNano()
+	var alice, bob string
+	for _, who := range []*string{&alice, &bob} {
+		name := fmt.Sprintf("adopt-%p-%d", who, stamp)
+		if err := s.pool.QueryRow(ctx, `INSERT INTO users (username, email) VALUES ($1, $2) RETURNING id::text`, name, name+"@acme.dev").Scan(who); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		bg := context.Background()
+		_, _ = s.pool.Exec(bg, `DELETE FROM projects WHERE created_by = ANY($1::uuid[])`, []string{alice, bob})
+		_, _ = s.pool.Exec(bg, `DELETE FROM users WHERE id = ANY($1::uuid[])`, []string{alice, bob})
+	})
+	url := fmt.Sprintf("https://github.com/acme/adopt-%d.git", stamp)
+	app, err := s.CreateProject(ctx, ProjectCreateInput{DisplayName: "Team App", CreatedBy: alice})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws := &Workspace{ProjectID: app.ID, UserID: alice, MachineID: "m1", Path: fmt.Sprintf(`C:\src\adopt-%d`, stamp)}
+	if err := s.RegisterWorkspace(ctx, ws); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.ResolveProjectForUser(ctx, ProjectResolveInput{UserID: alice, CanonicalURL: url, RootCommit: "r1", FolderName: "adopt", MachineID: "m1", Path: ws.Path})
+	if err != nil || got.ID != app.ID || got.CanonicalURL == "" || got.RootCommit != "r1" {
+		t.Fatalf("binding resolve = %+v, %v", got, err)
+	}
+	if err := s.GrantMember(ctx, app.ID, bob, alice); err != nil {
+		t.Fatal(err)
+	}
+	other, err := s.ResolveProjectForUser(ctx, ProjectResolveInput{UserID: bob, CanonicalURL: url, RootCommit: "r1", FolderName: "adopt-copy"})
+	if err != nil || other.ID != app.ID {
+		t.Fatalf("teammate resolved %+v, %v; want %s", other, err, app.ID)
+	}
+}
