@@ -44,9 +44,19 @@ func TestMemStoreOrganizations(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("org admin project access: ok=%v err=%v", ok, err)
 	}
+	// Every org member inherits access (org MEMBER works as project EDITOR).
 	ok, err = s.IsProjectMember(ctx, "bob", p.ID)
-	if err != nil || ok {
-		t.Fatalf("org member must not inherit: ok=%v err=%v", ok, err)
+	if err != nil || !ok {
+		t.Fatalf("org member must inherit: ok=%v err=%v", ok, err)
+	}
+	if role, _ := s.EffectiveProjectRole(ctx, "bob", p.ID); role != RoleEditor {
+		t.Fatalf("org member role = %q, want EDITOR", role)
+	}
+	if role, _ := s.EffectiveProjectRole(ctx, "carol", p.ID); role != RoleAdmin {
+		t.Fatalf("org admin role = %q, want ADMIN", role)
+	}
+	if ok, _ := s.IsProjectMember(ctx, "stranger", p.ID); ok {
+		t.Fatal("non-member inherited org project access")
 	}
 
 	list, err := s.ListOrganizations(ctx, "bob")

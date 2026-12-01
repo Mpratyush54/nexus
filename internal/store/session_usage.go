@@ -370,7 +370,7 @@ func (s *PostgresStore) UsageSummary(ctx context.Context, q UsageQuery) ([]usage
 		      EXISTS (SELECT 1 FROM projects p WHERE p.id = s.project_id AND p.created_by = $1::uuid)
 		      OR EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id = s.project_id AND pm.user_id = $1::uuid)
 		      OR EXISTS (SELECT 1 FROM projects p JOIN organization_members om ON om.org_id = p.org_id
-		                 WHERE p.id = s.project_id AND om.user_id = $1::uuid AND om.role IN ('ADMIN','OWNER'))
+		                 WHERE p.id = s.project_id AND om.user_id = $1::uuid)
 		    ))
 		  )))
 		GROUP BY 1, 2, 14`, q.UserID, from, to, project, q.TZOffset, q.OwnerOnly)

@@ -121,8 +121,8 @@ func TestOrgMembersAndProjects(t *testing.T) {
 		t.Fatalf("promote bob: %d %s", rec.Code, rec.Body.String())
 	}
 
-	// Member (not admin) cannot create projects — demote bob first for the
-	// negative case, then create as alice.
+	// Any org member may create a project in the org (teams & projects):
+	// demote bob to MEMBER, then create as him.
 	rec = doJSON(t, s, http.MethodPut, "/orgs/"+org.ID+"/members/bob/role", alice, map[string]string{
 		"role": "MEMBER",
 	})
@@ -130,10 +130,20 @@ func TestOrgMembersAndProjects(t *testing.T) {
 		t.Fatalf("demote bob: %d %s", rec.Code, rec.Body.String())
 	}
 	rec = doJSON(t, s, http.MethodPost, "/orgs/"+org.ID+"/projects", bob, map[string]string{
+		"folder_name": "bob-proj",
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("member create project: %d %s, want 201", rec.Code, rec.Body.String())
+	}
+	var bobProj store.Project
+	decodeBody(t, rec, &bobProj)
+	// An outsider still cannot create in the org.
+	dave := loginAs(t, s, "dave")
+	rec = doJSON(t, s, http.MethodPost, "/orgs/"+org.ID+"/projects", dave, map[string]string{
 		"folder_name": "denied-proj",
 	})
 	if rec.Code != http.StatusForbidden {
-		t.Fatalf("member create project: %d, want 403", rec.Code)
+		t.Fatalf("outsider create project: %d, want 403", rec.Code)
 	}
 
 	rec = doJSON(t, s, http.MethodPost, "/orgs/"+org.ID+"/projects", alice, map[string]any{
@@ -159,13 +169,16 @@ func TestOrgMembersAndProjects(t *testing.T) {
 		t.Fatal("org admin carol should access org project")
 	}
 
-	// Org member bob does NOT automatically get project access.
+	// Every org member gets access to the org's projects (as EDITOR).
 	ok, err = s.Store.IsProjectMember(t.Context(), "bob", proj.ID)
 	if err != nil {
 		t.Fatalf("IsProjectMember bob: %v", err)
 	}
-	if ok {
-		t.Fatal("org member bob must not auto-access org projects")
+	if !ok {
+		t.Fatal("org member bob should access org projects")
+	}
+	if role, _ := s.Store.(store.ProjectTeamStore).EffectiveProjectRole(t.Context(), "bob", proj.ID); role != store.RoleEditor {
+		t.Fatalf("org member effective role = %q, want EDITOR", role)
 	}
 
 	rec = doJSON(t, s, http.MethodGet, "/orgs/"+org.ID, alice, nil)
@@ -178,7 +191,8 @@ func TestOrgMembersAndProjects(t *testing.T) {
 	if err := json.Unmarshal(detail["projects"], &projects); err != nil {
 		t.Fatalf("unmarshal projects: %v", err)
 	}
-	if len(projects) != 1 || projects[0].ID != proj.ID {
+	if len(projects) != 2 || !(projects[0].ID == bobProj.ID && projects[1].ID == proj.ID ||
+		projects[0].ID == proj.ID && projects[1].ID == bobProj.ID) {
 		t.Fatalf("projects = %+v", projects)
 	}
 

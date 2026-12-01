@@ -153,6 +153,7 @@ func TestOrgOwnerBillingCaptureAuditAndStorage(t *testing.T) {
 		t.Fatalf("invite list leaked token: %d %s", rec.Code, rec.Body.String())
 	}
 	sam := loginAs(t, s, "sam")
+	s.userDir = fakeDirectory{"sam": "sam@acme.dev"}
 	rec = doJSON(t, s, http.MethodPost, "/orgs/invites/accept", sam, map[string]any{"token": inv.Token})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("accept: %d %s", rec.Code, rec.Body.String())

@@ -150,6 +150,8 @@ type MemStore struct {
 	projectCapture map[string]bool
 	orgInvites     map[string]*OrgInvite
 	inviteByToken  map[string]string
+	// Project invites (migration 057), lazily created under mu.
+	projectInvites map[string]*ProjectInvite
 	// Code links (migration 044), lazily created under mu.
 	codeEntities map[string]*CodeEntity
 	codeLinks    map[string]*memCodeLink
@@ -335,7 +337,7 @@ func (s *MemStore) ListProjectsForUser(ctx context.Context, userID string) ([]*P
 			continue
 		}
 		if p.OrgID != "" {
-			if OrgManages(s.orgMembers[p.OrgID][uid]) {
+			if _, inOrg := s.orgMembers[p.OrgID][uid]; inOrg {
 				out = append(out, cloneProject(p))
 			}
 		}
@@ -367,6 +369,11 @@ func (s *MemStore) RegisterWorkspace(ctx context.Context, ws *Workspace) error {
 	// another project/user.
 	for _, existing := range s.workspaces {
 		if existing.MachineID == ws.MachineID && existing.Path == ws.Path {
+			// The owner may rebind their own folder to another project
+			// (workspaces.attach); nobody else can.
+			if existing.UserID == ws.UserID {
+				existing.ProjectID = ws.ProjectID
+			}
 			existing.Branch = ws.Branch
 			existing.CommitSHA = ws.CommitSHA
 			existing.IsDirty = ws.IsDirty

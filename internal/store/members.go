@@ -21,8 +21,9 @@ import (
 // ---- MemStore ----
 
 // IsProjectMember reports whether userID may access projectID: the
-// project's creator, an explicit grant, or an ADMIN of the project's
-// organization (issue #168). Empty inputs are never members.
+// project's creator, an explicit grant, or any member of the project's
+// organization (org MEMBER works as EDITOR, OWNER/ADMIN as ADMIN; see
+// EffectiveProjectRole). Empty inputs are never members.
 func (s *MemStore) IsProjectMember(ctx context.Context, userID, projectID string) (bool, error) {
 	if strings.TrimSpace(userID) == "" || strings.TrimSpace(projectID) == "" {
 		return false, nil
@@ -41,8 +42,10 @@ func (s *MemStore) projectMemberLocked(userID, projectID string) bool {
 		if p.CreatedBy == userID {
 			return true
 		}
-		if p.OrgID != "" && OrgManages(s.orgMembers[p.OrgID][userID]) {
-			return true
+		if p.OrgID != "" {
+			if _, inOrg := s.orgMembers[p.OrgID][userID]; inOrg {
+				return true
+			}
 		}
 	}
 	if s.members[projectID][userID] {
@@ -140,7 +143,7 @@ func (s *MemStore) ListMembers(ctx context.Context, projectID string) ([]string,
 // ---- PostgresStore ----
 
 // IsProjectMember reports whether userID may access projectID: creator,
-// explicit grant, or org ADMIN of the project's organization (issue #168).
+// explicit grant, or any member of the project's organization.
 // Malformed UUIDs fail closed with an error.
 func (s *PostgresStore) IsProjectMember(ctx context.Context, userID, projectID string) (bool, error) {
 	if strings.TrimSpace(userID) == "" || strings.TrimSpace(projectID) == "" {
@@ -155,7 +158,6 @@ func (s *PostgresStore) IsProjectMember(ctx context.Context, userID, projectID s
 		         JOIN organization_members om ON om.org_id = p.org_id
 		          WHERE p.id = $2::uuid
 		            AND om.user_id = $1::uuid
-		            AND om.role IN ('ADMIN', 'OWNER')
 		       )`,
 		userID, projectID).Scan(&member); err != nil {
 		return false, fmt.Errorf("store: membership check: %w", err)
