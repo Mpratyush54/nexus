@@ -30,7 +30,7 @@ export const DESCRIPTION =
 
 // The newest desktop release the page describes (the "New in" note and the
 // structured data). Bump it with each release that changes what the page shows.
-export const LATEST_VERSION = '0.4.5'
+export const LATEST_VERSION = '0.4.6'
 
 // What the app can do, in plain words. Feeds the SoftwareApplication
 // featureList in the prerendered JSON-LD, so keep it to shipped features.
