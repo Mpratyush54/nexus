@@ -231,8 +231,9 @@ internal static class ReportStore
 }
 
 /// <summary>
-/// The "logs" part of a report: the newest lines of the desktop's and the
-/// core's log files, merged by timestamp (both start with an RFC 3339 UTC
+/// The "logs" part of a report: the newest lines of the desktop's, the
+/// core's and the stdio MCP proxy's (mcp-*.log, written by nexus-mcp-proxy
+/// for agents such as Antigravity) log files, merged by timestamp (both start with an RFC 3339 UTC
 /// time), already redacted by their writers and redacted again here.
 /// </summary>
 internal static class LogBundle
@@ -242,7 +243,7 @@ internal static class LogBundle
     public static List<string> Recent(string logsDir, int count = ProblemReport.MaxLogLines)
     {
         var lines = new List<string>();
-        foreach (var prefix in new[] { "nexus", "core" })
+        foreach (var prefix in new[] { "nexus", "core", "mcp" })
         {
             var files = RollingLogFile.Files(logsDir, prefix);
             var taken = new List<string>();

@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -303,7 +304,7 @@ func TestDiagnosticsUnavailableWithoutStoreSupport(t *testing.T) {
 func TestRequestIDOnEveryResponse(t *testing.T) {
 	s := newTestServer()
 	var logs bytes.Buffer
-	s.Log.SetOutput(&logs)
+	s.Logger = slog.New(slog.NewJSONHandler(&logs, nil))
 
 	rec := doJSON(t, s, http.MethodGet, "/projects", "", nil) // 401
 	id := rec.Header().Get(RequestIDHeader)
@@ -315,7 +316,7 @@ func TestRequestIDOnEveryResponse(t *testing.T) {
 	if env.Error.RequestID != id {
 		t.Fatalf("body request_id %q != header %q", env.Error.RequestID, id)
 	}
-	if !strings.Contains(logs.String(), "rid="+id) || !strings.Contains(logs.String(), `err="missing or invalid bearer token"`) {
+	if !strings.Contains(logs.String(), `"request_id":"`+id+`"`) || !strings.Contains(logs.String(), `"err":"missing or invalid bearer token"`) {
 		t.Fatalf("log line lacks rid/err: %s", logs.String())
 	}
 	if !strings.Contains(rec.Header().Get("Access-Control-Expose-Headers"), RequestIDHeader) {
@@ -347,7 +348,7 @@ func TestRequestIDOnEveryResponse(t *testing.T) {
 func TestPanicRecoveredWithRequestID(t *testing.T) {
 	s := newTestServer()
 	var logs bytes.Buffer
-	s.Log.SetOutput(&logs)
+	s.Logger = slog.New(slog.NewJSONHandler(&logs, nil))
 	s.Mux.HandleFunc("GET /test-panic", func(http.ResponseWriter, *http.Request) { panic("kaboom") })
 	rec := doJSON(t, s, http.MethodGet, "/test-panic", "", nil)
 	if rec.Code != http.StatusInternalServerError {
@@ -356,7 +357,7 @@ func TestPanicRecoveredWithRequestID(t *testing.T) {
 	id := rec.Header().Get(RequestIDHeader)
 	var env errorEnvelope
 	decodeBody(t, rec, &env)
-	if env.Error.RequestID != id || !strings.Contains(logs.String(), "panic rid="+id) || !strings.Contains(logs.String(), "kaboom") {
+	if env.Error.RequestID != id || !strings.Contains(logs.String(), `"msg":"panic","request_id":"`+id+`"`) || !strings.Contains(logs.String(), "kaboom") || !strings.Contains(logs.String(), `"stack":"goroutine`) {
 		t.Fatalf("panic not logged with rid: body=%s logs=%s", rec.Body.String(), logs.String())
 	}
 }

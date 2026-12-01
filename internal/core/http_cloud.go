@@ -31,19 +31,11 @@ func (c *HTTPCloud) Do(ctx context.Context, method, path string, body []byte) ([
 		return nil, ErrOffline
 	}
 	base := strings.TrimRight(strings.TrimSpace(c.BaseURL), "/")
-	req, err := http.NewRequestWithContext(ctx, method, base+path, bytes.NewReader(body))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(c.Token))
-	if len(body) > 0 {
-		req.Header.Set("Content-Type", "application/json")
-	}
 	client := c.Client
 	if client == nil {
 		client = cloudClient(cloudTimeout(method, path))
 	}
-	resp, err := client.Do(req)
+	resp, err := c.send(ctx, client, method, base+path, body)
 	if err != nil {
 		return nil, err
 	}
@@ -70,6 +62,64 @@ func (c *HTTPCloud) Do(ctx context.Context, method, path string, body []byte) ([
 		return nil, cerr
 	}
 	return raw, nil
+}
+
+// cloudRetryWaits are the pauses before the 2nd and 3rd attempt of an
+// idempotent request (GET/HEAD) that failed transiently: a dropped
+// connection, the API restarting during a deploy, or a Cloudflare 52x.
+// Writes are never repeated here: the server may already have applied them.
+var cloudRetryWaits = []time.Duration{500 * time.Millisecond, 1500 * time.Millisecond}
+
+func (c *HTTPCloud) send(ctx context.Context, client *http.Client, method, url string, body []byte) (*http.Response, error) {
+	idempotent := method == http.MethodGet || method == http.MethodHead
+	logPath := url
+	if i := strings.IndexAny(logPath, "?#"); i >= 0 {
+		logPath = logPath[:i] // queries can carry search text
+	}
+	for attempt := 0; ; attempt++ {
+		req, err := http.NewRequestWithContext(ctx, method, url, bytes.NewReader(body))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(c.Token))
+		if len(body) > 0 {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		start := time.Now()
+		resp, err := client.Do(req)
+		retry := idempotent && attempt < len(cloudRetryWaits) && ctx.Err() == nil &&
+			(err != nil || retryableCloudStatus(resp.StatusCode))
+		if !retry {
+			if err != nil && ctx.Err() == nil {
+				log.Printf("WARN cloud: %s %s failed after %s: %v", method, logPath, time.Since(start).Round(time.Millisecond), err)
+			}
+			return resp, err
+		}
+		if err != nil {
+			log.Printf("INFO cloud: %s %s attempt %d failed after %s, retrying: %v", method, logPath, attempt+1, time.Since(start).Round(time.Millisecond), err)
+		} else {
+			log.Printf("INFO cloud: %s %s attempt %d -> %d, retrying", method, logPath, attempt+1, resp.StatusCode)
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+			resp.Body.Close()
+		}
+		t := time.NewTimer(cloudRetryWaits[attempt])
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return nil, ctx.Err()
+		case <-t.C:
+		}
+	}
+}
+
+// retryableCloudStatus: rate limited, or the API/edge was unavailable.
+func retryableCloudStatus(code int) bool {
+	switch code {
+	case http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout,
+		520, 521, 522, 523, 524, 530:
+		return true
+	}
+	return false
 }
 
 // Default per-request timeouts for HTTPCloud when no Client is supplied.

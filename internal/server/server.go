@@ -15,13 +15,11 @@
 package server
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"log"
-	"net"
+	"log/slog"
 	"net/http"
 	"os"
 	"strings"
@@ -50,6 +48,9 @@ type Server struct {
 	Mux   *http.ServeMux
 	Auth  *Authenticator
 	Log   *log.Logger
+	// Logger is the structured (JSON) logger for access, MCP and lifecycle
+	// records (obs.go). Nil uses slog.Default.
+	Logger *slog.Logger
 
 	// Desktop is the browser-to-desktop execution queue (/v1/desktop/*).
 	// Nil answers 503. cmd/server wires the Postgres repository after it
@@ -340,51 +341,8 @@ func decodeJSONLimit(w http.ResponseWriter, r *http.Request, dst any, limit int6
 
 // --- middleware ---
 
-type statusRecorder struct {
-	http.ResponseWriter
-	status int
-	errMsg string
-}
-
-func (rec *statusRecorder) WriteHeader(status int) {
-	rec.status = status
-	rec.ResponseWriter.WriteHeader(status)
-}
-
-// Hijack delegates to the underlying ResponseWriter so /ws upgrades work
-// through withLogging (plain embedding hides http.Hijacker).
-func (rec *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	hj, ok := rec.ResponseWriter.(http.Hijacker)
-	if !ok {
-		return nil, nil, fmt.Errorf("http.ResponseWriter does not implement http.Hijacker")
-	}
-	if rec.status == http.StatusOK {
-		rec.status = http.StatusSwitchingProtocols
-	}
-	return hj.Hijack()
-}
-
-// Flush delegates so streaming handlers keep working through withLogging.
-func (rec *statusRecorder) Flush() {
-	if f, ok := rec.ResponseWriter.(http.Flusher); ok {
-		f.Flush()
-	}
-}
-
-// withLogging logs method, path, status, and latency for every request.
-func (s *Server) withLogging(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		start := time.Now()
-		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
-		next.ServeHTTP(rec, r)
-		rid := requestIDOf(r)
-		if rec.status >= 400 && rec.errMsg != "" {
-			s.Log.Printf("%s %s -> %d (%s) rid=%s err=%q", r.Method, r.URL.Path, rec.status, time.Since(start).Round(time.Millisecond), rid, truncateLog(rec.errMsg, 300))
-			return
-		}
-		s.Log.Printf("%s %s -> %d (%s) rid=%s", r.Method, r.URL.Path, rec.status, time.Since(start).Round(time.Millisecond), rid)
-	})
-}
+// The access-log middleware (withLogging) and its statusRecorder live in
+// obs.go.
 
 func truncateLog(s string, n int) string {
 	if len(s) <= n {

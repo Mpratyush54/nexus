@@ -8,10 +8,15 @@
 #
 #   1. docker pull <image> (already logged in to ECR by the caller), logout.
 #   2. Tag the running server image as nexus-server:rollback.
-#   3. Recreate ONLY the server container on the new image.
+#   3. Recreate ONLY the server container on the new image. The front proxy
+#      (nexus-proxy, deploy/Caddyfile) keeps ports 80/8080 open and holds
+#      requests until the new server answers, so clients see a pause, not
+#      refused connections. The old server drains in-flight requests on
+#      SIGTERM (stop_grace_period 30s).
 #   4. Wait for /healthz (and the expected commit, when given).
 #   5. Unhealthy -> recreate the server on nexus-server:rollback, exit 1.
-#   6. Healthy -> record the image, drop older server images, prune.
+#   6. Healthy -> make sure the proxy runs (first deploy with it, or a changed
+#      Caddyfile), record the image, drop older server images, prune.
 set -euo pipefail
 
 IMAGE="${1:?usage: lightsail-remote.sh <image> [expected-commit] [registry]}"
@@ -22,8 +27,12 @@ BASE=/opt/central-memory
 ENV_FILE="$BASE/repo/.env"                       # written by sync-secrets.py
 STATE_DIR="$BASE/deploy"
 COMPOSE_FILE="$STATE_DIR/docker-compose.lightsail.yml"  # uploaded by the caller
+CADDY_FILE="$STATE_DIR/Caddyfile"                        # uploaded by the caller
 ROLLBACK_TAG=nexus-server:rollback
-HEALTH_URL=http://127.0.0.1:8080/healthz
+# The server's own port, bound to loopback only (the public ports belong to
+# the proxy). Checking it directly proves the NEW container answers.
+HEALTH_URL=http://127.0.0.1:8081/healthz
+PROXY_HEALTH_URL=http://127.0.0.1:80/healthz
 
 ecr_logout() {
   if [ -n "$REGISTRY" ]; then
@@ -59,6 +68,32 @@ wait_healthy() {
 
 [ -f "$ENV_FILE" ] || { echo "missing $ENV_FILE (run sync-secrets.py)" >&2; exit 1; }
 [ -f "$COMPOSE_FILE" ] || { echo "missing $COMPOSE_FILE" >&2; exit 1; }
+[ -f "$CADDY_FILE" ] || { echo "missing $CADDY_FILE" >&2; exit 1; }
+
+# ensure_proxy starts the front proxy if it is not running (first deploy
+# with it: the old server just released ports 80/8080) and restarts it when
+# the Caddyfile changed (the admin API is off, so no live reload).
+ensure_proxy() {
+  local want have
+  want="$(sha256sum "$CADDY_FILE" | cut -d' ' -f1)"
+  have="$(cat "$STATE_DIR/caddyfile.sha256" 2>/dev/null || true)"
+  if [ "$want" != "$have" ] && docker ps --format '{{.Names}}' | grep -qx nexus-proxy; then
+    echo "Caddyfile changed; restarting proxy ..."
+    compose "$1" up -d --no-build --no-deps --force-recreate proxy
+  else
+    compose "$1" up -d --no-build --no-deps proxy
+  fi
+  printf '%s\n' "$want" > "$STATE_DIR/caddyfile.sha256"
+  for _ in $(seq 1 20); do
+    if curl -fsS --max-time 3 "$PROXY_HEALTH_URL" 2>/dev/null | grep -q '"ok":true'; then
+      echo "Proxy healthy."
+      return 0
+    fi
+    sleep 1
+  done
+  echo "Proxy did not answer $PROXY_HEALTH_URL; check 'docker logs nexus-proxy'." >&2
+  return 1
+}
 
 echo "Pulling $IMAGE ..."
 timeout 600 docker pull "$IMAGE"
@@ -100,6 +135,7 @@ if ! wait_healthy "$EXPECT_COMMIT"; then
     echo "Rolling back to $ROLLBACK_TAG ($prev_id) ..." >&2
     compose "$ROLLBACK_TAG" up -d --no-build --no-deps --force-recreate server
     if wait_healthy; then
+      ensure_proxy "$ROLLBACK_TAG" || true
       echo "Rollback healthy; production is on the previous image." >&2
     else
       echo "ROLLBACK ALSO UNHEALTHY: manual action needed (see deploy/README.md)." >&2
@@ -108,6 +144,7 @@ if ! wait_healthy "$EXPECT_COMMIT"; then
   exit 1
 fi
 echo "Server healthy on $IMAGE"
+ensure_proxy "$IMAGE"
 
 # Record what is running so manual compose commands know the image.
 if [ -f "$STATE_DIR/current-image" ]; then

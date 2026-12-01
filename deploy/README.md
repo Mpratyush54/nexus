@@ -84,8 +84,21 @@ cd /opt/central-memory
 NEXUS_SERVER_IMAGE=nexus-server:rollback docker compose -p repo \
   --env-file repo/.env -f deploy/docker-compose.lightsail.yml \
   up -d --no-build --no-deps --force-recreate server
-curl -fsS http://127.0.0.1:8080/healthz
+curl -fsS http://127.0.0.1:8081/healthz   # the API directly (loopback only)
+curl -fsS http://127.0.0.1/healthz        # through the front proxy
 ```
+
+### Front proxy (zero-error deploys)
+
+Ports 80/8080 belong to `nexus-proxy` (Caddy, `deploy/Caddyfile`), not to the
+API container. The API is published on `127.0.0.1:8081` only. While a deploy
+recreates the API (~6-10 s) the proxy holds each request and retries the
+dial for up to 30 s, so clients see a pause instead of Cloudflare 502/521.
+The API drains on SIGTERM (`/readyz` 503, in-flight requests finish, up to
+20 s; `stop_grace_period: 30s`). `deploy-lightsail.sh` uploads the Caddyfile
+next to the compose file; `lightsail-remote.sh` starts the proxy on the first
+deploy that has it and restarts it only when the Caddyfile changes. Logs,
+queries and the on-call checklist: `docs/reliability.md`.
 
 Other compose commands on the box need the image too, e.g.
 `NEXUS_SERVER_IMAGE=$(cat deploy/current-image) docker compose -p repo --env-file repo/.env -f deploy/docker-compose.lightsail.yml ps`.

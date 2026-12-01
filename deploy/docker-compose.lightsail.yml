@@ -14,6 +14,11 @@ services:
       timeout: 3s
       retries: 20
     restart: always
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
 
   server:
     # Prebuilt by GitHub Actions and pulled from ECR by deploy/lightsail-remote.sh;
@@ -57,13 +62,54 @@ services:
       CENTRAL_EMBEDDING_BACKFILL_INTERVAL: "${CENTRAL_EMBEDDING_BACKFILL_INTERVAL:-15m}"
       # Empty = per-model default (0.3 for Nemotron, 0.2 for hash).
       CENTRAL_EMBEDDING_MIN_SIMILARITY: "${CENTRAL_EMBEDDING_MIN_SIMILARITY:-}"
+      # Structured JSON logs (docs/reliability.md). debug adds /healthz.
+      LOG_LEVEL: "${LOG_LEVEL:-info}"
+      LOG_SLOW_MS: "${LOG_SLOW_MS:-2000}"
+      # Graceful stop: /readyz goes 503, then in-flight requests (MCP tool
+      # calls included) get up to SHUTDOWN_TIMEOUT to finish.
+      SHUTDOWN_DRAIN_DELAY: "${SHUTDOWN_DRAIN_DELAY:-2s}"
+      SHUTDOWN_TIMEOUT: "${SHUTDOWN_TIMEOUT:-20s}"
+      # Soft heap target: the GC works harder before the 1 GB box swaps or
+      # the kernel OOM-kills the API (it did on 2026-11-25 at ~500 MB RSS).
+      GOMEMLIMIT: "${GOMEMLIMIT:-300MiB}"
+    # Only the front proxy is public. 127.0.0.1:8081 is for on-box checks
+    # (deploy/lightsail-remote.sh waits on it before declaring a deploy good).
     ports:
-      - "80:8080"
-      - "8080:8080"
+      - "127.0.0.1:8081:8080"
     depends_on:
       postgres:
         condition: service_healthy
+    # Longer than SHUTDOWN_DRAIN_DELAY + SHUTDOWN_TIMEOUT so Docker never
+    # SIGKILLs a server that is still draining.
+    stop_grace_period: 30s
+    mem_limit: 450m
     restart: always
+    logging: &logging
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+
+  # Front proxy: holds requests while the server container is recreated, so a
+  # deploy is a short pause for clients instead of refused connections
+  # (see deploy/Caddyfile).
+  proxy:
+    image: caddy:2.8.4-alpine
+    container_name: nexus-proxy
+    command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+    ports:
+      - "80:80"
+      - "8080:80"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/proxy-healthz >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+    mem_limit: 96m
+    restart: always
+    logging: *logging
 
 volumes:
   pgdata:
