@@ -3,6 +3,7 @@ package agentsetup
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -130,6 +131,10 @@ func TestInstallMCPAddsEveryFormat(t *testing.T) {
 	e = nexusEntryAt(t, h, "opencode")
 	if str(e["type"]) != "remote" || e["enabled"] != true {
 		t.Fatalf("opencode: %v", e)
+	}
+	// OpenCode's 5 s default drops Nexus on a slow start; we write 30 s.
+	if fmt.Sprint(e["timeout"]) != fmt.Sprint(OpenCodeMCPTimeoutMS) {
+		t.Fatalf("opencode timeout: %v", e["timeout"])
 	}
 	e = nexusEntryAt(t, h, "kimi")
 	if str(e["transport"]) != "http" {
@@ -436,5 +441,18 @@ func TestInstallMCPAntigravityUsesBundledProxy(t *testing.T) {
 	rep := reportFor(t, reps, "antigravity")
 	if rep.Action != "skipped" || !strings.Contains(rep.Reason, mcpproxy.BinaryName()) || len(rep.ChangedFiles) != 0 {
 		t.Fatalf("%+v", rep)
+	}
+}
+
+func TestMergedKeepsLongerUserTimeout(t *testing.T) {
+	prev := map[string]any{"type": "remote", "timeout": float64(120000)}
+	out := merged(prev, map[string]any{"type": "remote", "timeout": OpenCodeMCPTimeoutMS})
+	if out["timeout"] != float64(120000) {
+		t.Fatalf("user's longer timeout replaced: %v", out["timeout"])
+	}
+	prev = map[string]any{"type": "remote", "timeout": float64(5000)}
+	out = merged(prev, map[string]any{"type": "remote", "timeout": OpenCodeMCPTimeoutMS})
+	if out["timeout"] != OpenCodeMCPTimeoutMS {
+		t.Fatalf("short timeout kept: %v", out["timeout"])
 	}
 }

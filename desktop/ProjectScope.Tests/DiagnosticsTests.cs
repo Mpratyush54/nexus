@@ -120,6 +120,23 @@ public class RollingLogFileTests : IDisposable
         Assert.DoesNotContain("eve@", lines[2]);
     }
 
+    [Fact]
+    public void LogBundleIncludesMcpProxyLog()
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllLines(Path.Combine(_dir, "core-20261125.log"),
+        [
+            "2026-11-25T10:00:01.000Z INFO [core] nexuscore: started",
+        ]);
+        File.WriteAllLines(Path.Combine(_dir, "mcp-20261125.log"),
+        [
+            "2026-11-25T10:00:02.000Z WARN [mcp] mcp-proxy: upstream unreachable: connection refused",
+        ]);
+        var lines = LogBundle.Recent(_dir, 5);
+        Assert.Equal(2, lines.Count);
+        Assert.Contains("[mcp] mcp-proxy: upstream unreachable", lines[1]);
+    }
+
     private static string ReadShared(string path)
     {
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
