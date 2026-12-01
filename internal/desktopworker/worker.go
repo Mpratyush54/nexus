@@ -69,21 +69,37 @@ func (w *Worker) Run(ctx context.Context) {
 	// A server without the desktop routes answers 404: say so once, plainly,
 	// and stop polling claims until a heartbeat finds the routes.
 	var unsupported atomic.Bool
+	// A credential the channel refuses (401/403, e.g. an agent/API token
+	// instead of an account sign-in) will not start working on its own:
+	// stop claiming and re-check registration only every deniedRecheck.
+	// Before this, a refused device polled /claim every 2 s forever (about
+	// 50,000 refused requests in 3 days from one device in production).
+	var denied atomic.Bool
 	go func() {
 		defer close(heartbeatDone)
 		tick := time.NewTicker(15 * time.Second)
 		defer tick.Stop()
+		var lastRegister time.Time
 		for {
-			err := w.register(ctx)
-			unsupported.Store(desktopbridge.IsMissingRoute(err))
-			if unsupported.Load() {
-				if w.Report != nil {
-					w.Report(UnsupportedProblem)
+			if !denied.Load() || time.Since(lastRegister) >= deniedRecheck {
+				lastRegister = time.Now()
+				err := w.register(ctx)
+				unsupported.Store(desktopbridge.IsMissingRoute(err))
+				denied.Store(IsDenied(err))
+				switch {
+				case unsupported.Load():
+					if w.Report != nil {
+						w.Report(UnsupportedProblem)
+					}
+				case denied.Load():
+					if w.Report != nil {
+						w.Report(DeniedProblem)
+					}
+				case err != nil:
+					w.report(err)
+				case w.Report != nil:
+					w.Report("")
 				}
-			} else if err != nil {
-				w.report(err)
-			} else if w.Report != nil {
-				w.Report("")
 			}
 			select {
 			case <-ctx.Done():
@@ -95,26 +111,64 @@ func (w *Worker) Run(ctx context.Context) {
 	defer func() { <-heartbeatDone }()
 	tick := time.NewTicker(2 * time.Second)
 	defer tick.Stop()
+	failures := 0
+	var next time.Time
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
 		}
-		if unsupported.Load() {
+		if unsupported.Load() || denied.Load() || time.Now().Before(next) {
 			continue
 		}
 		var response struct {
 			Job *desktopbridge.Job `json:"job"`
 		}
 		if e := w.Client.Call(ctx, http.MethodPost, "/v1/desktop/devices/"+url.PathEscape(w.ID)+"/claim", struct{}{}, &response); e != nil {
+			if IsDenied(e) {
+				denied.Store(true)
+				if w.Report != nil {
+					w.Report(DeniedProblem)
+				}
+				continue
+			}
+			// Transient (offline, server restarting): back off 4s, 8s … 60s.
+			failures++
+			next = time.Now().Add(claimBackoff(failures))
 			w.report(e)
 			continue
 		}
+		failures, next = 0, time.Time{}
 		if response.Job != nil {
 			w.execute(ctx, *response.Job)
 		}
 	}
+}
+
+// DeniedProblem is reported when the server refuses this device's
+// credential for the desktop channel (401/403).
+const DeniedProblem = "desktop-denied: sign in to your Nexus account on this computer to run chats from the browser (agent/API tokens cannot)"
+
+// deniedRecheck is how often a refused device asks again.
+var deniedRecheck = 5 * time.Minute
+
+// IsDenied reports a 401/403 answer from the desktop channel.
+func IsDenied(e error) bool {
+	var h *desktopbridge.HTTPError
+	return errors.As(e, &h) && (h.Status == http.StatusUnauthorized || h.Status == http.StatusForbidden)
+}
+
+// claimBackoff is the wait after n consecutive transient claim failures.
+func claimBackoff(n int) time.Duration {
+	d := 2 * time.Second
+	for i := 0; i < n && d < time.Minute; i++ {
+		d *= 2
+	}
+	if d > time.Minute {
+		d = time.Minute
+	}
+	return d
 }
 func (w *Worker) execute(parent context.Context, j desktopbridge.Job) {
 	ctx, cancel := context.WithDeadline(parent, j.Expires)

@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -19,6 +21,7 @@ func newTestServer() *Server {
 	s := NewServer(store.NewMemStore())
 	// Silence request logs during tests.
 	s.Log.SetOutput(&bytes.Buffer{})
+	s.Logger = slog.New(slog.NewJSONHandler(io.Discard, nil))
 	return s
 }
 

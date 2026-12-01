@@ -1,0 +1,69 @@
+# deploy/Caddyfile — the small front proxy on the Lightsail box.
+#
+# Cloudflare -> :80 (this proxy) -> server:8080 (the Go API).
+#
+# Why it exists: a deploy recreates the API container, which takes about
+# 6-10 s (stop, migrate.sh, boot). Before, port 80 belonged to that
+# container, so every deploy refused connections and Cloudflare answered
+# 502/521 to every client — agents (OpenCode, Claude Code, Codex …) saw
+# "MCP server disconnected" and OpenCode, if it was starting, dropped Nexus
+# for the whole session. Now the proxy keeps the port open and holds each
+# request, retrying the dial for up to 30 s, until the new container
+# answers. Clients see a slower response instead of an error.
+#
+# Memory: Caddy idles at ~15-25 MB (capped at 96 MB in compose).
+{
+	admin off
+	auto_https off
+	# Cloudflare sends X-Forwarded-For/-Proto; pass them through (the API
+	# rate-limits login by the first X-Forwarded-For hop and builds public
+	# URLs from X-Forwarded-Proto). Without this Caddy replaces them with
+	# Cloudflare's address and "http".
+	servers {
+		trusted_proxies static 0.0.0.0/0 ::/0
+		timeouts {
+			read_header 10s
+			# Longer than Cloudflare's 900 s origin keep-alive, so the
+			# origin never closes a connection Cloudflare is about to reuse
+			# (a classic source of sporadic 502s).
+			idle 16m
+		}
+	}
+	log {
+		output stderr
+		format json
+		level WARN
+	}
+}
+
+:80 {
+	# Cheap liveness of the proxy itself; Docker's healthcheck uses it.
+	handle /proxy-healthz {
+		respond "ok" 200
+	}
+
+	handle {
+		reverse_proxy server:8080 {
+			# Keep retrying the dial while the API restarts (deploys). Only
+			# requests that never reached the API are retried, so writes are
+			# never duplicated.
+			lb_try_duration 30s
+			lb_try_interval 250ms
+
+			# The API decides public URLs from Host / X-Forwarded-Proto; do not
+			# invent an X-Forwarded-Host it would prefer.
+			header_up -X-Forwarded-Host
+
+			# Stream responses (SSE, long MCP answers) as they are written.
+			flush_interval -1
+
+			transport http {
+				dial_timeout 2s
+				# Shorter than the API's IdleTimeout (16m): the proxy closes
+				# idle upstream connections first, never the other way round.
+				keepalive 5m
+				# No response_header_timeout: MCP tool calls may run long.
+			}
+		}
+	}
+}

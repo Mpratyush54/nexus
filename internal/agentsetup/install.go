@@ -17,6 +17,10 @@ import (
 // Install and uninstall only ever touch this one entry.
 const NexusServerName = "nexus"
 
+// OpenCodeMCPTimeoutMS is the "timeout" written into OpenCode's Nexus MCP
+// entry (milliseconds; OpenCode's default is 5000).
+const OpenCodeMCPTimeoutMS = 30000
+
 // PendingToken stands in for a token that a real install would mint. It
 // only appears in dry-run previews, which never write.
 const PendingToken = "<new agent token>"
@@ -110,7 +114,12 @@ var harnesses = []harnessSpec{
 	{id: "opencode", name: "OpenCode", binaries: []string{"opencode"}, markers: []string{filepath.Join(".config", "opencode")},
 		user: []string{".config", "opencode", "opencode.json"}, project: []string{"opencode.json"}, key: "mcp",
 		encode: func(n nexusEntry) map[string]any {
-			return map[string]any{"type": "remote", "url": n.url, "headers": n.headers(), "enabled": true}
+			// OpenCode gives a remote MCP server only 5 s (its default
+			// "timeout") to answer initialize + tools/list, then marks it
+			// failed for the whole session without retrying. Over a slow
+			// link or while the API restarts that drops Nexus; 30 s rides
+			// both out.
+			return map[string]any{"type": "remote", "url": n.url, "headers": n.headers(), "enabled": true, "timeout": OpenCodeMCPTimeoutMS}
 		}},
 	{id: "kimi", name: "Kimi Code", binaries: []string{"kimi"}, markers: []string{".kimi"},
 		user: []string{".kimi", "mcp.json"}, key: "mcpServers",
@@ -463,9 +472,23 @@ func merged(prev, want map[string]any) map[string]any {
 		if _, kept := prev[k]; kept && k == "tools" {
 			continue
 		}
+		if k == "timeout" && longerTimeout(prev[k], v) {
+			continue // the user's own, longer timeout wins
+		}
 		out[k] = v
 	}
 	return out
+}
+
+// longerTimeout reports whether a timeout the user set (a JSON number) is at
+// least as long as the one Nexus would write.
+func longerTimeout(have, want any) bool {
+	h, ok1 := have.(float64)
+	if i, ok := have.(int); ok {
+		h, ok1 = float64(i), true
+	}
+	w, ok2 := want.(int)
+	return ok1 && ok2 && h >= float64(w)
 }
 
 // same compares two entries by their canonical JSON (sorted keys), which

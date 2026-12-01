@@ -20,6 +20,7 @@ import (
 	"strings"
 	"syscall"
 
+	"central-memory/internal/buildinfo"
 	"central-memory/internal/mcpproxy"
 )
 
@@ -62,7 +63,13 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		fmt.Fprintln(stderr, "nexus-mcp-proxy: NEXUS_TOKEN (or the variable named by --token-env) is required")
 		return 2
 	}
+	// Logs go to <logs dir>/mcp-*.log, never stdout (the JSON-RPC channel).
+	logger, closeLog := mcpproxy.OpenLog(buildinfo.Version)
+	defer closeLog()
+	cfg.Log = logger
+	cfg.UserAgent = "nexus-mcp-proxy/" + buildinfo.Version
 	if err := cfg.Serve(ctx, stdin, stdout); err != nil && err != context.Canceled {
+		logger.Printf("WARN mcp-proxy: exiting: %v", err)
 		fmt.Fprintln(stderr, "nexus-mcp-proxy:", err)
 		return 1
 	}

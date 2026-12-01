@@ -301,3 +301,44 @@ func TestCapThinkingFitsTheServerLimit(t *testing.T) {
 		t.Fatalf("capped to %d bytes", len(got))
 	}
 }
+
+// A refused credential (403: agent/API token) must not poll /claim every
+// two seconds forever.
+func TestDeniedDeviceStopsPolling(t *testing.T) {
+	var claims, registers atomic.Int32
+	client := &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+		if strings.HasSuffix(r.URL.Path, "/claim") {
+			claims.Add(1)
+		} else {
+			registers.Add(1)
+		}
+		return &http.Response{StatusCode: 403, Body: io.NopCloser(strings.NewReader(`{"error":{"code":403}}`)), Header: make(http.Header)}, nil
+	})}
+	var reported atomic.Value
+	w := &Worker{
+		Client:  desktopbridge.Client{BaseURL: "https://nexus.test", Token: "nxs_x", Key: "k", HTTP: client},
+		ID:      "device",
+		Roots:   func() map[string]string { return map[string]string{} },
+		Approve: func(context.Context, desktopbridge.Job, string, []string) bool { return false },
+		Deps:    func() core.Deps { return core.Deps{} },
+		Report:  func(s string) { reported.Store(s) },
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 4500*time.Millisecond)
+	defer cancel()
+	w.Run(ctx)
+	if claims.Load() != 0 {
+		t.Fatalf("claimed %d times with a refused credential", claims.Load())
+	}
+	if registers.Load() != 1 {
+		t.Fatalf("registered %d times; want 1 until the recheck interval", registers.Load())
+	}
+	if got, _ := reported.Load().(string); got != DeniedProblem {
+		t.Fatalf("report = %q", got)
+	}
+}
+
+func TestClaimBackoff(t *testing.T) {
+	if claimBackoff(1) != 4*time.Second || claimBackoff(2) != 8*time.Second || claimBackoff(20) != time.Minute {
+		t.Fatalf("backoff: %s %s %s", claimBackoff(1), claimBackoff(2), claimBackoff(20))
+	}
+}

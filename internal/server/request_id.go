@@ -9,10 +9,13 @@ package server
 import (
 	"context"
 	"crypto/rand"
+	"fmt"
 	"net/http"
 	"regexp"
 	"runtime/debug"
 	"strings"
+
+	"central-memory/internal/diagnostics"
 )
 
 // RequestIDHeader is the response (and accepted request) header name.
@@ -72,7 +75,12 @@ func (s *Server) withRequestID(next http.Handler) http.Handler {
 			if v == http.ErrAbortHandler {
 				panic(v)
 			}
-			s.Log.Printf("panic rid=%s %s %s: %v\n%s", id, r.Method, r.URL.Path, v, debug.Stack())
+			s.logger().Error("panic",
+				"request_id", id,
+				"method", r.Method,
+				"path", r.URL.Path,
+				"panic", diagnostics.Redact(fmt.Sprint(v)),
+				"stack", string(debug.Stack()))
 			writeError(w, http.StatusInternalServerError, "internal server error")
 		}()
 		next.ServeHTTP(w, r)

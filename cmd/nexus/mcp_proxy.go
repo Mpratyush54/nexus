@@ -8,6 +8,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"central-memory/internal/buildinfo"
 	"central-memory/internal/config"
 	"central-memory/internal/mcpproxy"
 )
@@ -32,6 +33,11 @@ func runMCPProxy(cfg Config, args []string, stdout io.Writer, stdin io.Reader) e
 		file, _ := config.LoadFile()
 		pcfg.Token = firstNonEmpty(file.Token)
 	}
+	// Logs go to <logs dir>/mcp-*.log, never stdout (the JSON-RPC channel).
+	logger, closeLog := mcpproxy.OpenLog(buildinfo.Version)
+	defer closeLog()
+	pcfg.Log = logger
+	pcfg.UserAgent = "nexus-mcp-proxy/" + buildinfo.Version + " (nexus-cli)"
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	return pcfg.Serve(ctx, stdin, stdout)
