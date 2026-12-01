@@ -69,10 +69,11 @@ func TestTeamsProjectsMethodsRejectMissingFields(t *testing.T) {
 type fakeAttacher struct {
 	CaptureController
 	path, project string
+	add           bool
 }
 
-func (f *fakeAttacher) AttachWorkspace(_ context.Context, path, projectID string) (any, error) {
-	f.path, f.project = path, projectID
+func (f *fakeAttacher) AttachWorkspace(_ context.Context, path, projectID string, add bool) (any, error) {
+	f.path, f.project, f.add = path, projectID, add
 	return map[string]any{"path": path, "project_id": projectID, "state": "monitoring"}, nil
 }
 
@@ -81,6 +82,15 @@ func TestWorkspacesAttachDispatch(t *testing.T) {
 	out, err := Call(context.Background(), "workspaces.attach", json.RawMessage(`{"path":"C:\\src\\app","project_id":"p1"}`), Deps{Capture: a})
 	if err != nil || a.path != `C:\src\app` || a.project != "p1" || out.(map[string]any)["project_id"] != "p1" {
 		t.Fatalf("attach = %v %v (%+v)", out, err, a)
+	}
+	if a.add {
+		t.Fatal("add defaults to false")
+	}
+	if _, err := Call(context.Background(), "workspaces.attach", json.RawMessage(`{"path":"x","project_id":"p","add":true}`), Deps{Capture: a}); err == nil {
+		t.Fatal("add without confirm accepted")
+	}
+	if _, err := Call(context.Background(), "workspaces.attach", json.RawMessage(`{"path":"x","project_id":"p","add":true,"confirm":true}`), Deps{Capture: a}); err != nil || !a.add {
+		t.Fatalf("add with confirm = %v (add %v)", err, a.add)
 	}
 	if _, err := Call(context.Background(), "workspaces.attach", json.RawMessage(`{"path":"x"}`), Deps{Capture: a}); err == nil {
 		t.Fatal("missing project id accepted")

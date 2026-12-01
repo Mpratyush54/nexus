@@ -85,7 +85,7 @@ func TestAttachWorkspaceRequiresMonitoredFolder(t *testing.T) {
 		return &daemon.ResolvedProject{ID: "p"}, nil
 	}
 	t.Cleanup(func() { attachToProject = prev })
-	_, err := (embeddedCaptureController{}).AttachWorkspace(context.Background(), t.TempDir(), "p")
+	_, err := (embeddedCaptureController{}).AttachWorkspace(context.Background(), t.TempDir(), "p", false)
 	if err == nil || !strings.Contains(err.Error(), "isn't monitoring") || called {
 		t.Fatalf("attach of an unmonitored folder = %v (called %v)", err, called)
 	}

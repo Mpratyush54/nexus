@@ -94,9 +94,13 @@ func (s *Server) handleMemberList(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not list members: "+err.Error())
 		return
 	}
+	// Display labels ride with the ids (as on GET /orgs/{id}) so clients
+	// never show a UUID; only project members can reach this endpoint.
 	type memberRow struct {
 		UserID string `json:"user_id"`
 		Role   string `json:"role,omitempty"`
+		Name   string `json:"name,omitempty"`
+		Email  string `json:"email,omitempty"`
 	}
 	rows := make([]memberRow, 0, len(members)+1)
 	seen := map[string]bool{}
@@ -126,6 +130,20 @@ func (s *Server) handleMemberList(w http.ResponseWriter, r *http.Request) {
 		}
 		rows = append(rows, row)
 		seen[uid] = true
+	}
+	if s.Accounts != nil {
+		for i := range rows {
+			account, err := s.Accounts.GetByID(r.Context(), rows[i].UserID)
+			if err != nil || account == nil {
+				continue
+			}
+			if label, ok := account.Settings["display_name"].(string); ok && strings.TrimSpace(label) != "" {
+				rows[i].Name = strings.TrimSpace(label)
+			} else {
+				rows[i].Name = account.Username
+			}
+			rows[i].Email = account.Email
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": rows, "count": len(rows)})
 }
