@@ -60,6 +60,11 @@ timeout 60 "${SSH[@]}" "mkdir -p /opt/central-memory/deploy \
   && mv /opt/central-memory/deploy/docker-compose.lightsail.yml.tmp /opt/central-memory/deploy/docker-compose.lightsail.yml" \
   < "$SCRIPT_DIR/docker-compose.lightsail.yml"
 
+echo "==> Uploading Caddyfile (front proxy) to $HOST..."
+timeout 60 "${SSH[@]}" "cat > /opt/central-memory/deploy/Caddyfile.tmp \
+  && mv /opt/central-memory/deploy/Caddyfile.tmp /opt/central-memory/deploy/Caddyfile" \
+  < "$SCRIPT_DIR/Caddyfile"
+
 echo "==> Logging the box in to ECR ($REGISTRY)..."
 printf '%s\n' "$ECR_TOKEN" \
   | timeout 60 "${SSH[@]}" "docker login --username AWS --password-stdin $REGISTRY" >/dev/null
