@@ -6,6 +6,14 @@ namespace Nexus;
 
 public static class ShellProjects
 {
+    private static readonly Dictionary<string, string> s_orgs = new(StringComparer.OrdinalIgnoreCase);
+
+    /// The organization a project belongs to ("" = personal), from the last projects.list.
+    public static string OrgOf(string projectId)
+    {
+        lock (s_orgs) return s_orgs.TryGetValue(projectId, out var org) ? org : "";
+    }
+
     public static async Task<bool> RefreshSelectorAsync(
         ComboBox selector,
         NxClient core,
@@ -28,6 +36,12 @@ public static class ShellProjects
 
         selector.Items.Clear();
         var list = NxJson.Items(projects.Result).ToList();
+        lock (s_orgs)
+        {
+            s_orgs.Clear();
+            foreach (var project in list)
+                if (NxJson.Text(project, "id", "project_id") is { Length: > 0 } pid) s_orgs[pid] = NxJson.Text(project, "org_name");
+        }
         foreach (var project in list)
         {
             var id = NxJson.Text(project, "id", "project_id");

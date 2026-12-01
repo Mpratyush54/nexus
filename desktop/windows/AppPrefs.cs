@@ -139,5 +139,8 @@ public static class AppPrefs
         // Desktop notifications for chats working in the background, shown
         // when the window isn't focused: all, approvals, off.
         public string AgentNotifications { get; set; } = "all";
+        // Folders where agents ran that the person chose not to save chats
+        // from (Settings › Workspaces & capture, "Ignore"). Never monitored.
+        public List<string> IgnoredFolders { get; set; } = new();
     }
 }
