@@ -131,6 +131,12 @@ func NormalizeInviteProjectRole(role string) (string, error) {
 	}
 }
 
+// NormalizeWorkspacePath compares folder paths across tools: case-folded,
+// forward slashes, no trailing slash (C:\Src\App\ == c:/src/app).
+func NormalizeWorkspacePath(p string) string {
+	return strings.ToLower(strings.TrimRight(strings.ReplaceAll(strings.TrimSpace(p), `\`, "/"), "/"))
+}
+
 // resolveIdentity normalizes the identity triple the same way for both stores.
 func resolveIdentity(in ProjectResolveInput) (normURL, storedURL, rootCommit, folder string, err error) {
 	normURL = NormalizeGitURL(in.CanonicalURL)
@@ -171,14 +177,26 @@ func (s *MemStore) ResolveProjectForUser(ctx context.Context, in ProjectResolveI
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	machine, path := strings.TrimSpace(in.MachineID), strings.TrimSpace(in.Path)
-	if machine != "" && path != "" {
+	if path != "" {
+		np := NormalizeWorkspacePath(path)
+		var best *Workspace
 		for _, ws := range s.workspaces {
-			if ws != nil && ws.UserID == uid && ws.MachineID == machine && ws.Path == path &&
-				s.projectMemberLocked(uid, ws.ProjectID) {
-				if p := s.projects[ws.ProjectID]; p != nil {
-					return cloneProject(p), nil
-				}
+			if ws == nil || ws.UserID != uid || !s.projectMemberLocked(uid, ws.ProjectID) || s.projects[ws.ProjectID] == nil {
+				continue
 			}
+			if machine != "" {
+				if ws.MachineID != machine || ws.Path != path {
+					continue
+				}
+			} else if NormalizeWorkspacePath(ws.Path) != np {
+				continue
+			}
+			if best == nil || ws.LastSeen.After(best.LastSeen) {
+				best = ws
+			}
+		}
+		if best != nil {
+			return cloneProject(s.projects[best.ProjectID]), nil
 		}
 	}
 	match := func(pred func(*Project) bool) *Project {
@@ -211,6 +229,25 @@ func (s *MemStore) ResolveProjectForUser(ctx context.Context, in ProjectResolveI
 	}
 	if found != nil {
 		return cloneProject(found), nil
+	}
+	if normURL != "" || rootCommit != "" {
+		// The caller's own folder-only project that no checkout ever
+		// registered (made by an agent's first MCP call before git info was
+		// known) takes on the identity instead of a duplicate being made.
+		if adopt := match(func(p *Project) bool {
+			if p.CreatedBy != uid || !strings.EqualFold(p.FolderName, folder) || p.CanonicalURL != "" || p.RootCommit != "" {
+				return false
+			}
+			for _, ws := range s.workspaces {
+				if ws != nil && ws.ProjectID == p.ID {
+					return false
+				}
+			}
+			return true
+		}); adopt != nil {
+			adopt.CanonicalURL, adopt.RootCommit = storedURL, rootCommit
+			return cloneProject(adopt), nil
+		}
 	}
 	p := &Project{
 		ID: newID("proj"), CanonicalURL: storedURL, RootCommit: rootCommit,
@@ -611,13 +648,19 @@ func (s *PostgresStore) ResolveProjectForUser(ctx context.Context, in ProjectRes
 	defer tx.Rollback(ctx)
 
 	machine, path := strings.TrimSpace(in.MachineID), strings.TrimSpace(in.Path)
-	if machine != "" && path != "" {
+	if path != "" {
+		// With a machine id the binding is exact; without one (an agent's
+		// MCP call only knows its folder) any of the caller's checkouts at
+		// that path counts, compared case- and slash-insensitively.
 		p, err := scanProject(tx.QueryRow(ctx, `
 			SELECT `+prefixedProjectColumns+` FROM workspaces w
 			JOIN projects p ON p.id = w.project_id
-			WHERE w.user_id = $1::uuid AND w.machine_id = $2 AND w.path = $3
+			WHERE w.user_id = $1::uuid
+			  AND (($2 <> '' AND w.machine_id = $2 AND w.path = $3)
+			    OR ($2 = '' AND lower(rtrim(replace(w.path, '\', '/'), '/')) = $4))
 			  AND p.id IN (`+readableProjectsSQL+`)
-			LIMIT 1`, uid, machine, path))
+			ORDER BY w.last_seen DESC NULLS LAST
+			LIMIT 1`, uid, machine, path, NormalizeWorkspacePath(path)))
 		if err == nil {
 			return p, tx.Commit(ctx)
 		}
@@ -667,6 +710,26 @@ func (s *PostgresStore) ResolveProjectForUser(ctx context.Context, in ProjectRes
 	}
 	if found != nil {
 		return found, tx.Commit(ctx)
+	}
+	if normURL != "" || rootCommit != "" {
+		// See MemStore: adopt the caller's never-registered folder-only project.
+		adopted, err := scanProject(tx.QueryRow(ctx, `
+			UPDATE projects p
+			   SET canonical_url = COALESCE(p.canonical_url, NULLIF($3, '')),
+			       root_commit = COALESCE(p.root_commit, NULLIF($4, ''))
+			 WHERE p.id = (
+			   SELECT p2.id FROM projects p2
+			    WHERE p2.created_by = $1::uuid AND lower(p2.folder_name) = lower($2)
+			      AND p2.canonical_url IS NULL AND p2.root_commit IS NULL
+			      AND NOT EXISTS (SELECT 1 FROM workspaces w WHERE w.project_id = p2.id)
+			    ORDER BY p2.created_at DESC LIMIT 1)
+			RETURNING `+prefixedProjectColumns, uid, folder, storedURL, rootCommit))
+		if err == nil {
+			return adopted, tx.Commit(ctx)
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return nil, fmt.Errorf("store: resolve adopt: %w", err)
+		}
 	}
 	p, err := insertOwnedProject(ctx, tx, storedURL, rootCommit, folder, folder, "", uid)
 	if err != nil {

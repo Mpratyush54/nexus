@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 )
@@ -141,6 +142,19 @@ func TestProjectTeamsPostgres(t *testing.T) {
 	}
 	if got := resolve(alice, ProjectResolveInput{FolderName: "pg", MachineID: ws.MachineID, Path: ws.Path}); got.ID != chosen.ID {
 		t.Fatalf("binding hijacked: %s", got.ID)
+	}
+
+	// Without a machine id (an agent's MCP call) any of the caller's
+	// checkouts at that path counts, case- and slash-insensitively.
+	if got := resolve(alice, ProjectResolveInput{FolderName: "pg", Path: strings.ToUpper(ws.Path) + "/"}); got.ID != chosen.ID {
+		t.Fatalf("path-only binding = %s, want %s", got.ID, chosen.ID)
+	}
+	// A never-registered folder-only project takes on the repo identity
+	// once it appears, instead of a duplicate being created.
+	loose := resolve(alice, ProjectResolveInput{FolderName: "adoptme"})
+	adoptURL := fmt.Sprintf("github.com/acme/adopt-%d", stamp)
+	if got := resolve(alice, ProjectResolveInput{CanonicalURL: adoptURL, FolderName: "AdoptMe"}); got.ID != loose.ID || got.CanonicalURL != adoptURL {
+		t.Fatalf("adopt = %+v, want %s", got, loose.ID)
 	}
 
 	// Project invites: create, list (no token), accept once, email-agnostic store.

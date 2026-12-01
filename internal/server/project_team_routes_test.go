@@ -100,7 +100,9 @@ func TestResolveIsScopedToCaller(t *testing.T) {
 	if id := f.resolve("mallory", map[string]any{"folder_name": "notes"}); id == folderA {
 		t.Fatal("folder name leaked another account's project")
 	}
-	// Folder fallback is skipped when the repo has an identity.
+	// Folder fallback is skipped when the repo has an identity (a folder
+	// project a checkout registered is never adopted by another repo).
+	f.call(http.MethodPost, "/workspaces/register", "alice", map[string]any{"project_id": folderA, "machine_id": "m0", "path": "/notes"}, http.StatusCreated)
 	if id := f.resolve("alice", map[string]any{"canonical_url": "github.com/acme/other", "folder_name": "notes"}); id == folderA {
 		t.Fatal("folder fallback used for a repo with a URL")
 	}
@@ -190,8 +192,13 @@ func TestResolveStickyBinding(t *testing.T) {
 	// Deleting the project removes the binding: the folder re-resolves fresh.
 	f.call(http.MethodDelete, "/projects/"+chosen, "alice", nil, http.StatusOK)
 	again := f.resolve("alice", map[string]any{"canonical_url": "github.com/acme/fresh", "folder_name": "fresh", "machine_id": "m1", "path": "/src/fresh"})
-	if again == chosen || again == first {
-		t.Fatalf("after delete resolved %s", again)
+	// (It may reuse alice's own never-registered folder project "first"
+	// rather than make a third one; it must never be the deleted one.)
+	if again == chosen {
+		t.Fatalf("after delete resolved the deleted project %s", again)
+	}
+	if p, err := f.s.Store.GetProject(t.Context(), again); err != nil || p.CreatedBy != "alice" {
+		t.Fatalf("after delete resolved %+v %v", p, err)
 	}
 }
 

@@ -99,6 +99,8 @@ type Daemon struct {
 
 	client *http.Client
 	mu     sync.Mutex
+	// lastProject is what the last Register/AttachToProject bound to (mu).
+	lastProject *ResolvedProject
 
 	// eventLimiter guards event-emitting paths (100 events/s, issue #93).
 	// fileOpsLimiter guards file/command handlers (50 file-ops/s).
@@ -603,12 +605,60 @@ type heartbeatRequest struct {
 	GitLog      string `json:"git_log,omitempty"`
 }
 
-// resolveRequest mirrors projectResolveRequest: only canonical_url,
-// root_commit and folder_name are accepted (unknown fields rejected).
+// resolveRequest mirrors projectResolveRequest (unknown fields rejected).
+// machine_id + path select this checkout's sticky binding; servers older
+// than the teams & projects release reject them, so resolveProject retries
+// without them on that 400.
 type resolveRequest struct {
 	CanonicalURL string `json:"canonical_url,omitempty"`
 	RootCommit   string `json:"root_commit,omitempty"`
 	FolderName   string `json:"folder_name"`
+	MachineID    string `json:"machine_id,omitempty"`
+	Path         string `json:"path,omitempty"`
+}
+
+// ResolvedProject is the project a folder resolved to.
+type ResolvedProject struct {
+	ID          string `json:"id"`
+	DisplayName string `json:"display_name,omitempty"`
+	FolderName  string `json:"folder_name,omitempty"`
+	OrgID       string `json:"org_id,omitempty"`
+	OrgName     string `json:"org_name,omitempty"`
+	MyRole      string `json:"my_role,omitempty"`
+}
+
+// Name is the label people know the project by.
+func (p *ResolvedProject) Name() string {
+	if p == nil {
+		return ""
+	}
+	if strings.TrimSpace(p.DisplayName) != "" {
+		return strings.TrimSpace(p.DisplayName)
+	}
+	return strings.TrimSpace(p.FolderName)
+}
+
+// ServerError is a non-2xx answer from the Nexus server.
+type ServerError struct {
+	Path       string
+	StatusCode int
+	Status     string
+	Message    string // error.message when the body had one
+	Reason     string // error.reason machine code when present
+}
+
+func (e *ServerError) Error() string {
+	msg := "daemon: " + strings.TrimPrefix(e.Path, "/") + ": server status " + e.Status
+	if strings.TrimSpace(e.Message) != "" {
+		msg += ": " + e.Message
+	}
+	return msg
+}
+
+// IsAccessDenied reports whether err is a 403 from the server.
+func IsAccessDenied(err error) bool {
+	var se *ServerError
+	return errors.As(err, &se) && se.StatusCode == http.StatusForbidden
 }
 
 // postJSON POSTs payload as JSON to base+path and optionally decodes a 2xx
@@ -637,8 +687,18 @@ func (d *Daemon) postJSON(ctx context.Context, base, path string, payload any, o
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
-		return fmt.Errorf("daemon: %s: server status %s", strings.TrimPrefix(path, "/"), resp.Status)
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+		se := &ServerError{Path: path, StatusCode: resp.StatusCode, Status: resp.Status}
+		var env struct {
+			Error struct {
+				Message string `json:"message"`
+				Reason  string `json:"reason"`
+			} `json:"error"`
+		}
+		if json.Unmarshal(raw, &env) == nil {
+			se.Message, se.Reason = strings.TrimSpace(env.Error.Message), strings.TrimSpace(env.Error.Reason)
+		}
+		return se
 	}
 	if out != nil {
 		if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
@@ -653,11 +713,44 @@ func (d *Daemon) postJSON(ctx context.Context, base, path string, payload any, o
 // ResolveProjectIDForRoot resolves the server project UUID for this
 // daemon's workspace root (git fingerprint + folder name).
 func (d *Daemon) ResolveProjectIDForRoot(ctx context.Context) (string, error) {
+	p, err := d.ResolveProjectForRoot(ctx)
+	if err != nil {
+		return "", err
+	}
+	return p.ID, nil
+}
+
+// ResolveProjectForRoot is ResolveProjectIDForRoot with the project's name
+// and team.
+func (d *Daemon) ResolveProjectForRoot(ctx context.Context) (*ResolvedProject, error) {
 	base := strings.TrimSpace(d.ServerURL)
 	if base == "" {
-		return "", fmt.Errorf("daemon: no server URL")
+		return nil, fmt.Errorf("daemon: no server URL")
 	}
-	return d.resolveProjectID(ctx, base)
+	return d.resolveProject(ctx, base)
+}
+
+// LastProject is the project the most recent Register/Attach bound this
+// folder to (nil before the first success).
+func (d *Daemon) LastProject() *ResolvedProject {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.lastProject == nil {
+		return nil
+	}
+	cp := *d.lastProject
+	return &cp
+}
+
+func (d *Daemon) setLastProject(p *ResolvedProject) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if p == nil {
+		d.lastProject = nil
+		return
+	}
+	cp := *p
+	d.lastProject = &cp
 }
 
 // resolveProjectID POSTs /projects/resolve so Register can send the
@@ -665,31 +758,49 @@ func (d *Daemon) ResolveProjectIDForRoot(ctx context.Context) (string, error) {
 // project fingerprinting (origin URL as canonical_url + root commit),
 // falling back to folder_name matching server-side.
 func (d *Daemon) resolveProjectID(ctx context.Context, base string) (string, error) {
+	p, err := d.resolveProject(ctx, base)
+	if err != nil {
+		return "", err
+	}
+	return p.ID, nil
+}
+
+func (d *Daemon) resolveProject(ctx context.Context, base string) (*ResolvedProject, error) {
 	origin, rootCommit := FingerprintOf(d.Root)
 	folder := filepath.Base(filepath.Clean(d.Root))
 	if home, err := os.UserHomeDir(); err == nil {
 		if strings.EqualFold(filepath.Clean(d.Root), filepath.Clean(home)) ||
 			strings.EqualFold(folder, filepath.Base(home)) && origin == "" {
-			return "", fmt.Errorf("daemon: workspace root %q looks like your home folder — pick a project directory (tray → Set workspace folder)", d.Root)
+			return nil, fmt.Errorf("daemon: workspace root %q looks like your home folder — pick a project directory (tray → Set workspace folder)", d.Root)
 		}
 	}
 	if !store.ValidProjectFolderName(folder) && strings.TrimSpace(origin) == "" && strings.TrimSpace(rootCommit) == "" {
-		return "", fmt.Errorf("daemon: refusing to register project from folder name %q — set a real workspace folder", folder)
+		return nil, fmt.Errorf("daemon: refusing to register project from folder name %q — set a real workspace folder", folder)
 	}
-	var out struct {
-		ID string `json:"id"`
-	}
-	if err := d.postJSON(ctx, base, "/projects/resolve", resolveRequest{
+	req := resolveRequest{
 		CanonicalURL: origin,
 		RootCommit:   rootCommit,
 		FolderName:   folder,
-	}, &out); err != nil {
-		return "", err
+		MachineID:    strings.TrimSpace(d.MachineID),
+		Path:         d.Root,
 	}
-	if strings.TrimSpace(out.ID) == "" {
-		return "", fmt.Errorf("daemon: projects/resolve returned empty id")
+	var out ResolvedProject
+	err := d.postJSON(ctx, base, "/projects/resolve", req, &out)
+	var se *ServerError
+	if errors.As(err, &se) && se.StatusCode == http.StatusBadRequest && strings.Contains(se.Message, "unknown field") {
+		// Older server: no sticky binding, plain identity resolve.
+		req.MachineID, req.Path = "", ""
+		out = ResolvedProject{}
+		err = d.postJSON(ctx, base, "/projects/resolve", req, &out)
 	}
-	return strings.TrimSpace(out.ID), nil
+	if err != nil {
+		return nil, err
+	}
+	out.ID = strings.TrimSpace(out.ID)
+	if out.ID == "" {
+		return nil, fmt.Errorf("daemon: projects/resolve returned empty id")
+	}
+	return &out, nil
 }
 
 // Register resolves the project, POSTs the workspace to
@@ -717,10 +828,59 @@ func (d *Daemon) Register(ctx context.Context, serverURL string) error {
 	if strings.TrimSpace(d.MachineID) == "" {
 		return fmt.Errorf("daemon: machine id is required")
 	}
-	projectID, err := d.resolveProjectID(ctx, base)
+	project, err := d.resolveProject(ctx, base)
 	if err != nil {
 		return fmt.Errorf("daemon: resolve project: %w", err)
 	}
+	if err := d.registerWorkspace(ctx, base, userID, project.ID); err != nil {
+		return err
+	}
+	d.setLastProject(project)
+	return nil
+}
+
+// AttachToProject binds this folder to projectID (the person picked it):
+// it registers the workspace against that project, which the server keeps
+// as the folder's sticky binding, so later resolves return it. A 403 means
+// the person may not use that project (see IsAccessDenied).
+func (d *Daemon) AttachToProject(ctx context.Context, serverURL, projectID string) (*ResolvedProject, error) {
+	base := strings.TrimSpace(serverURL)
+	if base == "" {
+		base = strings.TrimSpace(d.ServerURL)
+	}
+	projectID = strings.TrimSpace(projectID)
+	if base == "" {
+		return nil, fmt.Errorf("daemon: no server URL")
+	}
+	if projectID == "" {
+		return nil, fmt.Errorf("daemon: project id is required")
+	}
+	userID := d.effectiveUserID()
+	if userID == "" && strings.TrimSpace(d.ServerToken) != "" {
+		if id, err := d.resolveUserIDFromServer(ctx, base); err == nil {
+			userID = id
+			d.UserID = id
+		}
+	}
+	if userID == "" {
+		return nil, fmt.Errorf("daemon: not signed in")
+	}
+	if strings.TrimSpace(d.MachineID) == "" {
+		return nil, fmt.Errorf("daemon: machine id is required")
+	}
+	if err := d.registerWorkspace(ctx, base, userID, projectID); err != nil {
+		return nil, err
+	}
+	// The binding now answers resolve, which also returns names.
+	project, err := d.resolveProject(ctx, base)
+	if err != nil || project.ID != projectID {
+		project = &ResolvedProject{ID: projectID}
+	}
+	d.setLastProject(project)
+	return project, nil
+}
+
+func (d *Daemon) registerWorkspace(ctx context.Context, base, userID, projectID string) error {
 	branch, commit, dirty, _, _ := GitStatus(d.Root)
 	var out struct {
 		ID string `json:"id"`
