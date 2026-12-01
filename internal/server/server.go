@@ -88,7 +88,7 @@ type Server struct {
 	Accounts *store.UserStore
 
 	// userDir overrides Accounts for email lookups (tests wire fakes).
-	userDir userDirectory
+	userDir UserDirectory
 
 	// Bounded, aggregate-only cache for archived source dates. The key includes
 	// owner/project and snapshot version; no conversation text is retained.

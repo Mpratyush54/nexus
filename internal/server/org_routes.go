@@ -423,5 +423,5 @@ func (s *Server) handleOrgProjectCreate(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, "could not create project: "+err.Error())
 		return
 	}
-	writeJSON(w, http.StatusCreated, p)
+	writeJSON(w, http.StatusCreated, s.projectSummary(r.Context(), authSubject(r), p))
 }

@@ -64,13 +64,18 @@ func writeErrorReason(w http.ResponseWriter, status int, reason, msg string) {
 	writeJSON(w, status, env)
 }
 
-// userDirectory finds accounts by email for "add by email" and invite checks.
-type userDirectory interface {
+// UserDirectory finds accounts by email for "add by email" and invite checks.
+// Production uses Accounts; SetUserDirectory overrides it (tests, hosts
+// without the users table).
+type UserDirectory interface {
 	GetByEmail(ctx context.Context, email string) (*store.User, error)
 	GetByID(ctx context.Context, id string) (*store.User, error)
 }
 
-func (s *Server) directory() userDirectory {
+// SetUserDirectory overrides Accounts for email lookups.
+func (s *Server) SetUserDirectory(d UserDirectory) { s.userDir = d }
+
+func (s *Server) directory() UserDirectory {
 	if s.userDir != nil {
 		return s.userDir
 	}
