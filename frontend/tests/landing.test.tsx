@@ -168,7 +168,7 @@ test('structured data describes the features and the FAQ in plain text', () => {
   const prerender = read('scripts', 'prerender.tsx')
   assert.match(prerender, /featureList: FEATURES/)
   assert.match(prerender, /softwareVersion: LATEST_VERSION/)
-  assert.equal(LATEST_VERSION, '0.4.5')
+  assert.equal(LATEST_VERSION, '0.4.6')
 })
 
 test('the film poster is a sharp 1920px frame served at 1x and 2x, under a scrim and a play badge', () => {

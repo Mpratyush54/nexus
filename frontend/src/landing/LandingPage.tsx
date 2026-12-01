@@ -447,7 +447,7 @@ export function LandingPage() {
             <div className="nx-hero-copy">
               <a className="nx-new-pill" href="#features">
                 <span className="nx-new-pill-tag">New in {LATEST_VERSION}</span>
-                <span className="nx-new-pill-text">Undo any change an agent makes</span>
+                <span className="nx-new-pill-text">Share projects with your team</span>
                 <ArrowRight size={15} aria-hidden="true" />
               </a>
               <h1 id="hero-title">Every coding agent in one app, with one shared memory.</h1>
