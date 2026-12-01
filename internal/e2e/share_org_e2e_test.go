@@ -35,6 +35,8 @@ func newWorld(t *testing.T, people ...string) *world {
 	s := server.NewServer(store.NewMemStore())
 	s.Log.SetOutput(io.Discard)
 	s.Auth = server.NewAuthenticator([]byte("e2e-only-key-0123456789abcdef0123"))
+	// Each person's account email is <name>@example.test (invites check it).
+	s.SetUserDirectory(e2eDirectory{})
 	w := &world{t: t, srv: s, http: httptest.NewServer(s), tokens: map[string]string{}}
 	t.Cleanup(w.http.Close)
 	for _, p := range people {
@@ -45,6 +47,21 @@ func newWorld(t *testing.T, people ...string) *world {
 		w.tokens[p] = tok
 	}
 	return w
+}
+
+// e2eDirectory: user id "bob" has email "bob@example.test".
+type e2eDirectory struct{}
+
+func (e2eDirectory) GetByEmail(_ context.Context, email string) (*store.User, error) {
+	name, domain, ok := strings.Cut(strings.ToLower(strings.TrimSpace(email)), "@")
+	if !ok || domain != "example.test" {
+		return nil, store.ErrNotFound
+	}
+	return &store.User{ID: name, Username: name, Email: name + "@example.test"}, nil
+}
+
+func (e2eDirectory) GetByID(_ context.Context, id string) (*store.User, error) {
+	return &store.User{ID: id, Username: id, Email: id + "@example.test"}, nil
 }
 
 func (w *world) mem() *store.MemStore { return w.srv.Store.(*store.MemStore) }
@@ -156,7 +173,7 @@ func TestSharingJourney(t *testing.T) {
 	w := newWorld(t, "alice", "bob", "carol", "dave", "mallory")
 	ctx := context.Background()
 	m := w.mem()
-	// Acme: alice (owner), bob, carol, dave. Project "app": alice + bob.
+	// Acme: alice (owner), bob, carol, dave. Project "app" is Acme's.
 	org, err := m.CreateOrganization(ctx, "Acme", "acme-e2e", "alice")
 	if err != nil {
 		t.Fatal(err)
@@ -258,17 +275,18 @@ func TestSharingJourney(t *testing.T) {
 		t.Fatal("carol still reads after unshare")
 	}
 
-	// 2. The project team (Bob), live.
+	// 2. The project team, live. "app" is an Acme project, so its team is
+	// every Acme member (org members can open the org's projects).
 	w.must("alice", "sessions.share", map[string]any{"session_id": sid, "team": true, "confirm": true, "live": true})
-	if !canRead("bob") || canRead("carol") {
+	if !canRead("bob") || !canRead("carol") || !canRead("dave") || canRead("mallory") {
 		t.Fatal("project share reached the wrong people")
 	}
 	if team, _ := sharedWith()["team"].(bool); !team {
 		t.Fatal("shared_with does not report the project team")
 	}
 	w.must("alice", "sessions.unshare", map[string]any{"session_id": sid, "team": true})
-	if canRead("bob") {
-		t.Fatal("bob still reads after project unshare")
+	if canRead("bob") || canRead("carol") {
+		t.Fatal("team still reads after project unshare")
 	}
 
 	// 3. The whole organization: everyone in Acme, nobody outside.

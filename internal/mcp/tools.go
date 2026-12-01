@@ -131,7 +131,7 @@ func ListTools() []Tool {
 	strArr := map[string]any{"type": "array", "items": map[string]any{"type": "string"}}
 	num := map[string]any{"type": "integer"}
 
-	return []Tool{
+	return withWorkspaceHints([]Tool{
 		{
 			Name:        "memory_search",
 			Description: "Search active project memories. Fresh writes are included. Pass file to get memories about a file first. Returns an inference-ready XML context block (items carry date, source chat, files, and stale=\"true\" when their files changed since) plus a voluntary reflection hint.",
@@ -259,7 +259,7 @@ func ListTools() []Tool {
 				"project_id": str, "limit": num,
 			}),
 		},
-	}
+	})
 }
 
 // CallTool dispatches one tools/call by name. Unknown names are

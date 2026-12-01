@@ -64,6 +64,7 @@ func (s *Server) registerRoutes() {
 	s.registerOpsRoutes()
 	s.registerDesktopExecutionRoutes()
 	s.registerDiagnosticsRoutes()
+	s.registerProjectTeamRoutes()
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -93,9 +94,13 @@ func (s *Server) handleMemberList(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not list members: "+err.Error())
 		return
 	}
+	// Display labels ride with the ids (as on GET /orgs/{id}) so clients
+	// never show a UUID; only project members can reach this endpoint.
 	type memberRow struct {
 		UserID string `json:"user_id"`
 		Role   string `json:"role,omitempty"`
+		Name   string `json:"name,omitempty"`
+		Email  string `json:"email,omitempty"`
 	}
 	rows := make([]memberRow, 0, len(members)+1)
 	seen := map[string]bool{}
@@ -126,40 +131,21 @@ func (s *Server) handleMemberList(w http.ResponseWriter, r *http.Request) {
 		rows = append(rows, row)
 		seen[uid] = true
 	}
+	if s.Accounts != nil {
+		for i := range rows {
+			account, err := s.Accounts.GetByID(r.Context(), rows[i].UserID)
+			if err != nil || account == nil {
+				continue
+			}
+			if label, ok := account.Settings["display_name"].(string); ok && strings.TrimSpace(label) != "" {
+				rows[i].Name = strings.TrimSpace(label)
+			} else {
+				rows[i].Name = account.Username
+			}
+			rows[i].Email = account.Email
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": rows, "count": len(rows)})
-}
-
-// handleMemberGrant adds a member. Requires member:invite (issue #163);
-// the grant records the granter. New members default to EDITOR.
-func (s *Server) handleMemberGrant(w http.ResponseWriter, r *http.Request) {
-	id := strings.TrimSpace(r.PathValue("id"))
-	if !s.authorizePermission(w, r, id, store.PermMemberInvite) {
-		return
-	}
-	var req memberRequest
-	if !decodeJSON(w, r, &req) {
-		return
-	}
-	if strings.TrimSpace(req.UserID) == "" {
-		writeError(w, http.StatusBadRequest, "user_id is required")
-		return
-	}
-	ownerType, ownerID := s.billingOwnerForProject(r.Context(), id)
-	if !s.enforcePlanDimension(w, r, ownerType, ownerID, "members") {
-		return
-	}
-	userID := strings.TrimSpace(req.UserID)
-	if err := s.Store.GrantMember(r.Context(), id, userID, authSubject(r)); err != nil {
-		writeError(w, http.StatusInternalServerError, "could not grant member: "+err.Error())
-		return
-	}
-	s.recordAudit(r, store.AuditEvent{
-		Action:       "member.invited",
-		ResourceKind: "member",
-		ResourceID:   userID,
-		ProjectID:    id,
-	})
-	writeJSON(w, http.StatusCreated, map[string]any{"project_id": id, "user_id": userID})
 }
 
 // handleMemberRevoke removes a grant. Requires member:manage (issue #163).
@@ -285,8 +271,15 @@ type projectResolveRequest struct {
 	CanonicalURL string `json:"canonical_url"`
 	RootCommit   string `json:"root_commit"`
 	FolderName   string `json:"folder_name"`
+	// MachineID + Path (optional) select the caller's sticky workspace
+	// binding: a folder attached to a project stays on it.
+	MachineID string `json:"machine_id,omitempty"`
+	Path      string `json:"path,omitempty"`
 }
 
+// handleProjectResolve maps a folder identity to a project the caller can
+// open, creating a personal project when nothing accessible matches. It
+// never returns another account's project (store.ResolveProjectForUser).
 func (s *Server) handleProjectResolve(w http.ResponseWriter, r *http.Request) {
 	var req projectResolveRequest
 	if !decodeJSON(w, r, &req) {
@@ -296,21 +289,50 @@ func (s *Server) handleProjectResolve(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "at least one of canonical_url, root_commit, folder_name is required")
 		return
 	}
-	p, err := s.Store.ResolveProject(r.Context(), req.CanonicalURL, req.RootCommit, req.FolderName)
+	subject := authSubject(r)
+	ts, ok := s.projectTeams()
+	if !ok {
+		// Legacy store: resolve globally, but never hand back a project
+		// the caller cannot open.
+		p, err := s.Store.ResolveProject(r.Context(), req.CanonicalURL, req.RootCommit, req.FolderName)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "could not resolve project: "+err.Error())
+			return
+		}
+		if strings.TrimSpace(p.CreatedBy) == "" {
+			if claimed, cerr := s.Store.ClaimProject(r.Context(), p.ID, subject); cerr == nil && claimed {
+				p.CreatedBy = subject
+			}
+		}
+		if member, merr := s.Store.IsProjectMember(r.Context(), subject, p.ID); merr != nil || !member {
+			writeErrorReason(w, http.StatusForbidden, reasonNotProjectMember, "This folder belongs to a project you don't have access to")
+			return
+		}
+		writeJSON(w, http.StatusOK, p)
+		return
+	}
+	p, err := ts.ResolveProjectForUser(r.Context(), store.ProjectResolveInput{
+		UserID:       subject,
+		CanonicalURL: req.CanonicalURL,
+		RootCommit:   req.RootCommit,
+		FolderName:   req.FolderName,
+		MachineID:    req.MachineID,
+		Path:         req.Path,
+	})
 	if err != nil {
+		if strings.Contains(err.Error(), "invalid folder_name") {
+			writeErrorReason(w, http.StatusBadRequest, reasonInvalidRequest, err.Error())
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "could not resolve project: "+err.Error())
 		return
 	}
-	// Creator claim (issue #149): the first resolver to find an unclaimed
-	// project becomes its creator — the bootstrap member. Never overwrites.
-	if strings.TrimSpace(p.CreatedBy) == "" {
-		if claimed, cerr := s.Store.ClaimProject(r.Context(), p.ID, authSubject(r)); cerr == nil && claimed {
-			p.CreatedBy = authSubject(r)
-		}
-	}
-	writeJSON(w, http.StatusOK, p)
+	writeJSON(w, http.StatusOK, s.projectSummary(r.Context(), subject, p))
 }
 
+// handleProjectList lists the caller's projects. With a teams-capable store
+// each row also carries org_name, my_role, member_count and the caller's
+// workspaces (machine_id, path).
 func (s *Server) handleProjectList(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -323,6 +345,12 @@ func (s *Server) handleProjectList(w http.ResponseWriter, r *http.Request) {
 	}
 	if items == nil {
 		items = []*store.Project{}
+	}
+	if ts, ok := s.projectTeams(); ok {
+		if sums, serr := ts.ProjectSummaries(r.Context(), authSubject(r), items); serr == nil {
+			writeJSON(w, http.StatusOK, map[string]any{"items": sums, "count": len(sums)})
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items, "count": len(items)})
 }

@@ -201,6 +201,22 @@ func (s *Server) handleProjectFork(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	subject := authSubject(r)
+	if ts, ok := s.projectTeams(); ok {
+		// Always a fresh project owned by the caller: a global folder-name
+		// lookup could land the copy in someone else's project.
+		dst, err := ts.CreateProject(r.Context(), store.ProjectCreateInput{DisplayName: display, FolderName: folder, CreatedBy: subject})
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "could not create fork: "+err.Error())
+			return
+		}
+		copied, skipped, copyErrs := s.copyProjectMemories(r, id, dst.ID, subject)
+		branchesCopied := s.copyProjectBranches(r, id, dst.ID, subject)
+		writeJSON(w, http.StatusCreated, map[string]any{
+			"project": dst, "source_id": id, "memories_copied": copied,
+			"memories_skipped": skipped, "branches_copied": branchesCopied, "errors": copyErrs,
+		})
+		return
+	}
 	dst, err := s.Store.ResolveProject(r.Context(), "", "", folder)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "could not create fork: "+err.Error())

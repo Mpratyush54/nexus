@@ -16,6 +16,8 @@ public sealed partial class SettingsPage : NexusPage
     private readonly StackPanel _workspaces = new();
     private readonly StackPanel _projects = new();
     private readonly StackPanel _sources = new();
+    private readonly StackPanel _discovered = new();
+    private readonly StackPanel _discoveredGroup = new() { Visibility = Visibility.Collapsed };
     private readonly TextBlock _capture = Muted("Loading monitoring status…");
     private readonly TextBlock _connection = Muted("Checking the cloud connection…");
     private readonly TextBlock _account = Muted("Checking your account…");
@@ -63,8 +65,13 @@ public sealed partial class SettingsPage : NexusPage
 
     // Returning to Settings shows the last section at once and refreshes it;
     // a section key ("account") opens that section instead.
-    protected override void OnEnter(object? parameter) =>
-        ShowSection(parameter is string { Length: > 0 } key ? key : _section.Length > 0 ? _section : s_lastSection, forceLoad: true);
+    // "projects:new" opens Projects with the New project dialog.
+    protected override void OnEnter(object? parameter)
+    {
+        var key = parameter is string { Length: > 0 } text ? text : _section.Length > 0 ? _section : s_lastSection;
+        if (key == "projects:new") { key = "projects"; _projectsPending = "new"; }
+        ShowSection(key, forceLoad: true);
+    }
 
     private static string FolderCount(string count) => count switch
     {
@@ -241,10 +248,11 @@ public sealed partial class SettingsPage : NexusPage
             SettingRow(RowText("Capture", _capture), Row(_pause, refresh)));
         _workspaces.Children.Add(NoteRow("Loading workspaces…"));
         var workspaces = SettingsGroup("Approved workspaces", _workspaces);
+        _discoveredGroup.Children.Add(SettingsGroup("Found on this computer", _discovered));
         var device = SettingsGroup("This device",
             Disclosure("Agent history sources on this device", "Folders where installed agents keep their chat history.", _sources),
             Disclosure("Sync per project", "Choose, for each project, whether its chats upload to your account and feed its memories. The folders above still decide what Nexus reads.", _projects, LoadProjectsAsync));
-        return new StackPanel { Children = { monitoring, workspaces, device } };
+        return new StackPanel { Children = { monitoring, workspaces, _discoveredGroup, device } };
     }
 
     private async Task RefreshCaptureAsync()
@@ -255,6 +263,8 @@ public sealed partial class SettingsPage : NexusPage
         {
             var response = await Call(NxMethods.StatusGet);
             if (!response.Ok || response.Result is not { } status) { Notify(response.Error ?? "Status unavailable.", true); return; }
+            // Names for each folder's project ("→ App · Acme") stay current after renames and moves.
+            await RefreshProjectDataAsync();
             _connection.Text = NxJson.Text(status, "online") == "true" ? "Connected to your cloud account." : "Cloud sync is offline. Sign in or check your connection.";
             var capture = status.TryGetProperty("capture", out var item) ? item : default;
             _approved.Clear();
@@ -284,14 +294,20 @@ public sealed partial class SettingsPage : NexusPage
                 {
                     var path = NxJson.Text(workspace, "path");
                     shown.Add(path);
-                    _workspaces.Children.Add(WorkspaceRow(workspace, path));
+                    try { _workspaces.Children.Add(WorkspaceRow(workspace, path)); }
+                    catch (Exception ex)
+                    {
+                        Nexus.Core.Diagnostics.DiagLog.Error("settings", "workspace row failed", ex);
+                        _workspaces.Children.Add(NoteRow(path));
+                    }
                 }
             }
             foreach (var stale in _agentFileRows.Keys.Where(k => !shown.Contains(k)).ToList()) _agentFileRows.Remove(stale);
             if (_workspaces.Children.Count == 0)
                 _workspaces.Children.Add(NoteRow(_approved.Count == 0
-                    ? "No folders approved yet. Choose Manage workspaces to add one."
+                    ? "No folders approved yet. Choose Manage workspaces to add one, or link a folder to a project in Settings › Projects."
                     : "Waiting for the first scan of your approved folders…"));
+            RenderDiscovered(capture);
         }
         finally { _loading = false; }
     }
@@ -309,49 +325,345 @@ public sealed partial class SettingsPage : NexusPage
 
     private Border WorkspaceRow(JsonElement workspace, string path)
     {
-        var name = Path.GetFileName(path.TrimEnd('\\', '/'));
+        var name = TeamsText.FolderName(path);
         if (name.Length == 0) name = "Workspace";
         var state = NxJson.Text(workspace, "state");
         var sources = new List<string>();
         if (workspace.TryGetProperty("agent_files", out var agents) && agents.ValueKind == JsonValueKind.Object)
             foreach (var agent in agents.EnumerateObject())
-                if (agent.Value.TryGetInt32(out var count) && count > 0) sources.Add(agent.Name + " · " + count + " history files");
+                if (agent.Value.TryGetInt32(out var count) && count > 0) sources.Add(ChatTitles.AgentName(agent.Name) + " · " + Nexus.Core.FriendlyTime.Count(count, "history file"));
         var last = NxJson.Text(workspace, "last_scan_at");
-        if (DateTimeOffset.TryParse(last, out var scanned) && scanned.Year > 1) last = scanned.ToLocalTime().ToString("MMM d · h:mm:ss tt");
+        if (DateTimeOffset.TryParse(last, out var scanned) && scanned.Year > 1) last = scanned.ToLocalTime().ToString("MMM d · h:mm tt");
 
         var title = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         title.Children.Add(RowLabel(name));
-        if (state.Length > 0) title.Children.Add(Chip(state));
-        var text = new StackPanel { Spacing = 2 };
+        if (TeamsText.FolderState(state) is { Length: > 0 } chip) title.Children.Add(Pill(chip, accent: state == "monitoring"));
+        var text = new StackPanel { Spacing = 3 };
         text.Children.Add(title);
-        text.Children.Add(Muted(path));
+
+        // Where this folder's chats go: "→ App · Acme".
+        var projectName = NxJson.Text(workspace, "project_name");
+        var projectId = NxJson.Text(workspace, "project_id");
+        var orgName = NxJson.Text(workspace, "org_name");
+        if (projectId.Length > 0 && _projectList.FirstOrDefault(p => p.Id == projectId) is { } known)
+        {
+            projectName = known.Name;
+            orgName = known.OrgName;
+        }
+        var target = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        target.Children.Add(new FontIcon { Glyph = "", FontSize = 11, Opacity = 0.7, VerticalAlignment = VerticalAlignment.Center });
+        target.Children.Add(new TextBlock
+        {
+            Text = projectName.Length > 0 ? TeamsText.FolderProject(projectName, orgName)
+                : state == "needs_access" ? "Can't save yet" : "Not linked to a project yet",
+            FontSize = 12.5, FontWeight = Microsoft.UI.Text.FontWeights.Medium, VerticalAlignment = VerticalAlignment.Center
+        });
+        AutomationProperties.SetName(target, projectName.Length > 0 ? "Saves to " + TeamsText.FolderProject(projectName, orgName) : "Not linked to a project");
+        text.Children.Add(target);
+        var where = Muted(TeamsText.ShortPath(path, 80));
+        ToolTipService.SetToolTip(where, path);
+        text.Children.Add(where);
         text.Children.Add(new TextBlock
         {
-            Text = NxJson.Scrub(sources.Count > 0 ? string.Join("   /   ", sources) : "Looking for agent history in this folder…"),
-            FontSize = 12, Opacity = 0.85, TextWrapping = TextWrapping.Wrap
+            Text = NxJson.Scrub(sources.Count > 0 ? string.Join("   ·   ", sources) : "Looking for agent history in this folder…"),
+            FontSize = 12, Opacity = 0.75, TextWrapping = TextWrapping.Wrap
         });
         text.Children.Add(Muted(last.Length > 0 && !last.StartsWith("0001") ? "Last scan · " + last
             : sources.Count > 0 ? "Importing agent history… the first import can take a while; progress is kept if you close Nexus."
             : "First scan in progress."));
-        if (NxJson.Text(workspace, "error") is { Length: > 0 } problem)
-            text.Children.Add(new TextBlock { Text = NxJson.Scrub(problem), FontSize = 12, Foreground = NexusPalette.Danger, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
 
-        var remove = new Button { Content = "Stop monitoring" };
+        var agentFiles = AgentFilesFor(path);
+        UIElement? below = agentFiles;
+        if (state == "needs_access")
+        {
+            var access = workspace.TryGetProperty("access", out var a) ? a : default;
+            below = NeedsAccessCallout(path, NxJson.Text(access, "project_name"), below);
+        }
+        else if (NxJson.Text(workspace, "error") is { Length: > 0 } problem)
+        {
+            var (sentence, _) = NxErrors.Friendly(problem);
+            text.Children.Add(new TextBlock { Text = NxJson.Scrub(sentence), FontSize = 12, Foreground = NexusPalette.Danger, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
+        }
+
+        var change = new Button { Content = "Change project…", HorizontalAlignment = HorizontalAlignment.Stretch };
+        AutomationProperties.SetName(change, "Change project for " + name);
+        change.Click += async (_, _) =>
+        {
+            change.IsEnabled = false;
+            try { await ChangeFolderProjectAsync(path, projectId); }
+            catch (Exception ex) { Notify(NxErrors.ForException("That didn't work. Try again.", ex, "projects"), true); }
+            finally { change.IsEnabled = true; }
+        };
+        var remove = new Button { Content = "Stop monitoring", HorizontalAlignment = HorizontalAlignment.Stretch };
         AutomationProperties.SetName(remove, "Stop monitoring " + name);
         remove.Click += async (_, _) => await RemoveAsync(path);
-        return SettingRow(text, remove, AgentFilesFor(path));
+        var actions = new StackPanel { Spacing = 6 };
+        actions.Children.Add(change);
+        actions.Children.Add(remove);
+        var row = SettingRow(text, actions, below);
+        actions.VerticalAlignment = VerticalAlignment.Top;
+        // Where the kept row sits now: the needs-access stack, or this row's grid.
+        _keptRowHosts[agentFiles] = below is Panel stack && stack.Children.Contains(agentFiles) ? stack : (Panel)row.Child;
+        return row;
+    }
+
+    // needs_access: a teammate's project this person can't open yet. Calm,
+    // one sentence and a way forward; capture retries by itself.
+    private UIElement NeedsAccessCallout(string path, string projectName, UIElement? after)
+    {
+        var stack = new StackPanel { Spacing = 10 };
+        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        head.Children.Add(new FontIcon { Glyph = "", FontSize = 14, Foreground = NexusPalette.Amber, VerticalAlignment = VerticalAlignment.Center });
+        head.Children.Add(new TextBlock
+        {
+            Text = projectName.Length > 0 ? $"Your teammate's project “{projectName}”" : "A project you can't open",
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, FontSize = 13, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap
+        });
+        stack.Children.Add(head);
+        stack.Children.Add(new TextBlock
+        {
+            Text = TeamsText.NeedsAccessBody,
+            FontSize = 12.5, Opacity = 0.8, TextWrapping = TextWrapping.Wrap
+        });
+        var own = new Button { Content = "Use my own project instead" };
+        Accent(own);
+        AutomationProperties.SetName(own, "Use my own project instead");
+        own.Click += async (_, _) =>
+        {
+            own.IsEnabled = false;
+            try { await UseOwnProjectAsync(path); }
+            catch (Exception ex) { Notify(NxErrors.ForException("That didn't work. Try again.", ex, "projects"), true); }
+            finally { own.IsEnabled = true; }
+        };
+        stack.Children.Add(own);
+        var callout = new Border
+        {
+            Padding = new Thickness(14, 12, 14, 12), CornerRadius = NexusTokens.RadiusMedium, BorderThickness = new Thickness(1),
+            Background = ThemeService.Brush("NexusAmberFillBrush", Windows.UI.Color.FromArgb(22, 0xF4, 0xA2, 0x61)),
+            BorderBrush = ThemeService.Brush("NexusAmberBorderBrush", Windows.UI.Color.FromArgb(70, 0xF4, 0xA2, 0x61)),
+            Child = stack
+        };
+        AutomationProperties.SetName(callout, "Needs access");
+        Motion.FadeIn(callout, 4);
+        var host = new StackPanel { Spacing = 10 };
+        host.Children.Add(callout);
+        if (after is not null)
+        {
+            Detach(after);
+            host.Children.Add(after);
+        }
+        return host;
+    }
+
+    private async Task UseOwnProjectAsync(string path)
+    {
+        var name = TeamsText.FolderName(path);
+        // Reuse a personal project of yours with this folder's name before making another.
+        await RefreshProjectDataAsync();
+        var project = _projectList.FirstOrDefault(p => p.Personal && p.MyRole == "OWNER" && string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
+        var made = project is null;
+        if (project is null)
+        {
+            var created = await Call(NxMethods.ProjectsCreate, new { display_name = name });
+            if (!created.Ok || created.Result is not { } json || ProjectInfo.From(json) is not { } fresh)
+            {
+                Notify(TeamError(created), true);
+                return;
+            }
+            project = fresh;
+        }
+        var problem = await LinkFolderAsync(project.Id, path, monitored: true);
+        Notify(problem.Length == 0 ? (made ? $"Created your own project {project.Name}." : $"Using your project {project.Name}.") + " Chats from this folder save there now." : problem, problem.Length > 0);
+        await ProjectsChangedAsync();
+    }
+
+    // Change project…: an existing project you can open, or a new one.
+    private async Task ChangeFolderProjectAsync(string path, string currentProjectId)
+    {
+        if (!await RefreshProjectDataAsync())
+        {
+            Notify("Projects didn't load. Check that you're signed in, then try again.", true);
+            return;
+        }
+        var folder = TeamsText.FolderName(path);
+        var body = new StackPanel { Spacing = 12, Width = 460 };
+        body.Children.Add(Hint($"Chats from {folder} will be saved to the project you pick. Chats already saved stay where they are."));
+        var pick = new ComboBox { Header = "Project", HorizontalAlignment = HorizontalAlignment.Stretch };
+        AutomationProperties.SetName(pick, "Project");
+        pick.Items.Add(new ComboBoxItem { Content = "New project…", Tag = "" });
+        foreach (var group in TeamsText.Group(_projectList))
+            foreach (var p in group.Projects)
+                pick.Items.Add(new ComboBoxItem { Content = TeamsText.FolderProject(p.Name, p.OrgName) + (p.Id == currentProjectId ? "  (current)" : ""), Tag = p.Id });
+        pick.SelectedItem = pick.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (i.Tag as string) == currentProjectId) ?? (pick.Items.Count > 1 ? pick.Items[1] : pick.Items[0]);
+        var name = new TextBox { Header = "New project name", Text = folder, MaxLength = 200 };
+        AutomationProperties.SetName(name, "New project name");
+        var where = WhereChoice("");
+        var fresh = new StackPanel { Spacing = 10, Children = { name, where } };
+        void Toggle() => fresh.Visibility = (pick.SelectedItem as ComboBoxItem)?.Tag as string == "" ? Visibility.Visible : Visibility.Collapsed;
+        Toggle();
+        body.Children.Add(pick);
+        body.Children.Add(fresh);
+        var dialog = TeamDialog($"Change project for {folder}", body, "Save");
+        void Validate() => dialog.IsPrimaryButtonEnabled = (pick.SelectedItem as ComboBoxItem)?.Tag is string id &&
+            (id.Length > 0 ? id != currentProjectId : name.Text.Trim().Length > 0);
+        pick.SelectionChanged += (_, _) => { Toggle(); Validate(); };
+        name.TextChanged += (_, _) => Validate();
+        Validate();
+        if (await dialog.ShowThemedAsync() != ContentDialogResult.Primary) return;
+        var projectId = (pick.SelectedItem as ComboBoxItem)?.Tag as string ?? "";
+        string label;
+        if (projectId.Length == 0)
+        {
+            var org = (where.SelectedItem as ComboBoxItem)?.Tag as string ?? "";
+            var created = await Call(NxMethods.ProjectsCreate, org.Length > 0
+                ? new { display_name = name.Text.Trim(), org_id = org }
+                : (object)new { display_name = name.Text.Trim() });
+            if (!created.Ok || created.Result is not { } json || ProjectInfo.From(json) is not { } project) { Notify(TeamError(created), true); return; }
+            projectId = project.Id;
+            label = project.Name;
+        }
+        else label = _projectList.FirstOrDefault(p => p.Id == projectId)?.Name ?? "the project";
+        var problem = await LinkFolderAsync(projectId, path, monitored: true);
+        Notify(problem.Length == 0 ? $"{folder} now saves to {label}." : problem, problem.Length > 0);
+        await ProjectsChangedAsync();
+    }
+
+    // Folders where agents ran but Nexus isn't saving chats (pending_approval).
+    private void RenderDiscovered(JsonElement capture)
+    {
+        _discovered.Children.Clear();
+        var ignored = AppPrefs.Data.IgnoredFolders ?? new List<string>();
+        var hidden = 0;
+        var shown = new List<UIElement>();
+        if (capture.ValueKind == JsonValueKind.Object && capture.TryGetProperty("discovered_workspaces", out var rows) && rows.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var row in rows.EnumerateArray())
+            {
+                var path = NxJson.Text(row, "path");
+                if (path.Length == 0 || NxJson.Text(row, "state") != "pending_approval" || _approved.Contains(path, StringComparer.OrdinalIgnoreCase)) continue;
+                if (ignored.Contains(path, StringComparer.OrdinalIgnoreCase)) { hidden++; continue; }
+                shown.Add(DiscoveredRow(row, path));
+            }
+        }
+        if (shown.Count > 0)
+        {
+            _discovered.Children.Add(NoteRow("Your agents worked in these folders, but Nexus isn't saving those chats. Nothing is saved until you say so."));
+            foreach (var row in shown) _discovered.Children.Add(row);
+        }
+        if (hidden > 0)
+        {
+            var show = new HyperlinkButton { Content = hidden == 1 ? "Show 1 ignored folder" : $"Show {hidden} ignored folders", FontSize = 12, Margin = new Thickness(0, 6, 0, 0) };
+            show.Click += async (_, _) =>
+            {
+                AppPrefs.Data.IgnoredFolders = new List<string>();
+                AppPrefs.Save();
+                await RefreshCaptureAsync();
+            };
+            _discovered.Children.Add(show);
+        }
+        _discoveredGroup.Visibility = _discovered.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private Border DiscoveredRow(JsonElement row, string path)
+    {
+        var name = NxJson.Text(row, "name");
+        if (name.Length == 0) name = TeamsText.FolderName(path);
+        var agents = new List<string>();
+        if (row.TryGetProperty("agents", out var map) && map.ValueKind == JsonValueKind.Object)
+            foreach (var agent in map.EnumerateObject().OrderByDescending(a => a.Value.TryGetInt32(out var n) ? n : 0))
+                agents.Add(ChatTitles.AgentName(agent.Name));
+        var sessions = NxJson.Text(row, "sessions");
+        var found = (sessions.Length > 0 ? sessions + (sessions == "1" ? " chat" : " chats") : "Agent chats") +
+            (agents.Count > 0 ? " · " + string.Join(", ", agents) : "");
+        var title = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        title.Children.Add(RowLabel(name));
+        title.Children.Add(Pill("Not saving"));
+        var text = new StackPanel { Spacing = 3 };
+        text.Children.Add(title);
+        var where = Muted(TeamsText.ShortPath(path, 80));
+        ToolTipService.SetToolTip(where, path);
+        text.Children.Add(where);
+        text.Children.Add(new TextBlock { Text = found, FontSize = 12, Opacity = 0.75 });
+        var start = new Button { Content = "Start saving chats" };
+        Accent(start);
+        AutomationProperties.SetName(start, "Start saving chats from " + name);
+        start.Click += async (_, _) =>
+        {
+            start.IsEnabled = false;
+            try { await StartSavingAsync(path); }
+            catch (Exception ex) { Notify(NxErrors.ForException("That didn't work. Try again.", ex, "projects"), true); }
+            finally { start.IsEnabled = true; }
+        };
+        var ignore = new Button { Content = "Ignore" };
+        AutomationProperties.SetName(ignore, "Ignore " + name);
+        ignore.Click += async (_, _) =>
+        {
+            AppPrefs.Data.IgnoredFolders ??= new List<string>();
+            if (!AppPrefs.Data.IgnoredFolders.Contains(path, StringComparer.OrdinalIgnoreCase)) AppPrefs.Data.IgnoredFolders.Add(path);
+            AppPrefs.Save();
+            await RefreshCaptureAsync();
+        };
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { ignore, start } };
+        return SettingRow(text, actions);
+    }
+
+    // The existing consent flow for one folder, plus where its chats go.
+    private async Task StartSavingAsync(string path)
+    {
+        var folder = TeamsText.FolderName(path);
+        await RefreshProjectDataAsync();
+        var body = new StackPanel { Spacing = 12, Width = 470 };
+        body.Children.Add(Hint(CaptureSetup.WhatIsCaptured));
+        var pick = new ComboBox { Header = "Save to", HorizontalAlignment = HorizontalAlignment.Stretch };
+        AutomationProperties.SetName(pick, "Save to");
+        pick.Items.Add(new ComboBoxItem { Content = "Let Nexus choose (same repository, or a new project)", Tag = "" });
+        foreach (var group in TeamsText.Group(_projectList))
+            foreach (var p in group.Projects)
+                pick.Items.Add(new ComboBoxItem { Content = TeamsText.FolderProject(p.Name, p.OrgName), Tag = p.Id });
+        pick.SelectedIndex = 0;
+        body.Children.Add(pick);
+        var consent = CaptureSetup.ConsentBox();
+        body.Children.Add(consent);
+        var dialog = TeamDialog($"Start saving chats from {folder}?", body, "Start saving");
+        dialog.IsPrimaryButtonEnabled = false;
+        consent.Checked += (_, _) => dialog.IsPrimaryButtonEnabled = true;
+        consent.Unchecked += (_, _) => dialog.IsPrimaryButtonEnabled = false;
+        if (await dialog.ShowThemedAsync() != ContentDialogResult.Primary) return;
+        var projectId = (pick.SelectedItem as ComboBoxItem)?.Tag as string ?? "";
+        string problem;
+        if (projectId.Length > 0) problem = await LinkFolderAsync(projectId, path, monitored: false);
+        else
+        {
+            var result = await CaptureSetup.SaveAsync(this, _approved.Append(path).ToArray());
+            problem = result.Ok ? "" : TeamError(result);
+        }
+        Notify(problem.Length == 0 ? $"Nexus is saving chats from {folder} now." : problem, problem.Length > 0);
+        if (problem.Length == 0) InvalidateSection("projects");
+        await RefreshCaptureAsync();
     }
 
     private UIElement AgentFilesFor(string path)
     {
         if (_agentFileRows.TryGetValue(path, out var row))
         {
-            if (row is FrameworkElement { Parent: Panel parent }) parent.Children.Remove(row);
+            Detach(row);
             return row;
         }
         row = AgentFilesRow(path);
         _agentFileRows[path] = row;
         return row;
+    }
+
+    // The panel each kept row was last placed in. FrameworkElement.Parent
+    // comes back null once that row's old settings row left the tree, so the
+    // kept row could not be re-added ("No installed components were detected").
+    private readonly Dictionary<UIElement, Panel> _keptRowHosts = new();
+
+    private void Detach(UIElement row)
+    {
+        if (_keptRowHosts.TryGetValue(row, out var host)) host.Children.Remove(row);
+        else if (row is FrameworkElement { Parent: Panel parent }) parent.Children.Remove(row);
+        _keptRowHosts.Remove(row);
     }
 
     internal static void ReadPaths(JsonElement value, string key, List<string> destination)

@@ -79,15 +79,44 @@ export type ActiveWorkspace = {
   is_online?: boolean
 }
 
+export type ProjectInvite = {
+  id: string
+  project_id?: string
+  email: string
+  role: string
+  /** Only in the response that created it. */
+  token?: string
+  invited_by?: string
+  created_at?: string
+  expires_at?: string
+  accepted_at?: string
+  revoked_at?: string
+}
+
+/** POST /projects/{id}/members: the person had an account (added) or got an invite. */
+export type AddProjectMemberResult =
+  | { added: true; invited: false; project_id: string; user_id: string; role: string }
+  | { added: false; invited: true; email_sent: boolean; invite: ProjectInvite }
+
+export type AddProjectMemberInput = { email: string; role?: string } | { user_id: string; role?: string }
+
 export const teamApi = {
   listMembers(projectId: string) {
     return apiRequest<ListResponse<ProjectMember>>(`/projects/${projectId}/members`)
   },
-  grantMember(projectId: string, userId: string) {
-    return apiRequest<{ project_id: string; user_id: string }>(`/projects/${projectId}/members`, {
-      method: 'POST',
-      body: { user_id: userId },
-    })
+  /** Adds someone by email (an invite when they have no account yet) or by user ID. */
+  addMember(projectId: string, input: AddProjectMemberInput) {
+    const body: Record<string, string> = {}
+    if ('email' in input) body.email = input.email.trim()
+    else body.user_id = input.user_id.trim()
+    if (input.role) body.role = input.role.toUpperCase()
+    return apiRequest<AddProjectMemberResult>(`/projects/${projectId}/members`, { method: 'POST', body })
+  },
+  listInvites(projectId: string) {
+    return apiRequest<ListResponse<ProjectInvite>>(`/projects/${projectId}/invites`)
+  },
+  revokeInvite(projectId: string, inviteId: string) {
+    return apiRequest<{ revoked: boolean }>(`/projects/${projectId}/invites/${inviteId}`, { method: 'DELETE' })
   },
   revokeMember(projectId: string, userId: string) {
     return apiRequest<{ project_id: string; user_id: string; revoked: boolean }>(

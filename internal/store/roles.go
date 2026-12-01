@@ -501,14 +501,19 @@ func (s *MemStore) HasPermission(ctx context.Context, userID, projectID, permiss
 	if err != nil {
 		return false, err
 	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	// Org members hold the org-derived built-in role's permissions on top
+	// of any explicit project role (project_access.go).
+	if perms, ok := BuiltinRolePermissions(s.orgProjectRoleLocked(strings.TrimSpace(userID), strings.TrimSpace(projectID))); ok && roleHasPerm(perms, permission) {
+		return true, nil
+	}
 	if role == "" {
 		return false, nil
 	}
 	if perms, ok := BuiltinRolePermissions(role); ok {
 		return roleHasPerm(perms, permission), nil
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
 	for _, r := range s.roles[projectID] {
 		if r != nil && r.Name == role {
 			return roleHasPerm(r.Permissions, permission), nil
@@ -798,6 +803,15 @@ func (s *PostgresStore) HasPermission(ctx context.Context, userID, projectID, pe
 	role, err := s.GetMemberRole(ctx, userID, projectID)
 	if err != nil {
 		return false, err
+	}
+	// Org members hold the org-derived built-in role's permissions on top
+	// of any explicit project role (project_access.go).
+	orgRole, err := s.orgProjectRole(ctx, strings.TrimSpace(userID), strings.TrimSpace(projectID))
+	if err != nil {
+		return false, err
+	}
+	if perms, ok := BuiltinRolePermissions(orgRole); ok && roleHasPerm(perms, permission) {
+		return true, nil
 	}
 	if role == "" {
 		return false, nil

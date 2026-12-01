@@ -1,7 +1,8 @@
-export const API_BASE = import.meta.env.VITE_API_BASE ?? '/api'
+// `?.`: tests run these modules under tsx, where import.meta.env is undefined.
+export const API_BASE = import.meta.env?.VITE_API_BASE ?? '/api'
 
 export function wsUrl(token: string): string {
-  const configured = import.meta.env.VITE_WS_URL as string | undefined
+  const configured = import.meta.env?.VITE_WS_URL as string | undefined
   if (configured) {
     const u = new URL(configured)
     u.searchParams.set('token', token)
@@ -16,4 +17,4 @@ export function wsUrl(token: string): string {
  * execution queue. Until a deployment has it, leave this unset so the Chats
  * reader stays read-only and never probes routes that would 404.
  */
-export const DESKTOP_RELAY = import.meta.env.VITE_DESKTOP_RELAY === '1'
+export const DESKTOP_RELAY = import.meta.env?.VITE_DESKTOP_RELAY === '1'

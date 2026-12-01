@@ -88,6 +88,9 @@ type Server struct {
 	// Accounts is the full user store for signup/profile/usage (issue #161).
 	Accounts *store.UserStore
 
+	// userDir overrides Accounts for email lookups (tests wire fakes).
+	userDir UserDirectory
+
 	// Bounded, aggregate-only cache for archived source dates. The key includes
 	// owner/project and snapshot version; no conversation text is retained.
 	activityMu           sync.Mutex
@@ -276,7 +279,10 @@ func WorkspaceIsOnline(ws *store.Workspace, now time.Time) bool {
 // errorEnvelope is the single error shape returned by every handler.
 type errorEnvelope struct {
 	Error struct {
-		Code    int    `json:"code"`
+		Code int `json:"code"`
+		// Reason is a stable machine code for some endpoints
+		// (writeErrorReason), e.g. "invite_email_mismatch".
+		Reason  string `json:"reason,omitempty"`
 		Message string `json:"message"`
 		// RequestID matches the X-Request-ID header and the server log line,
 		// so a user can quote it ("ref ABC123") in a problem report.

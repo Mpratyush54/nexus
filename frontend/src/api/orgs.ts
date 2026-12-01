@@ -17,11 +17,26 @@ export const orgsApi = {
   get(id: string) {
     return apiRequest<OrgDetail>(`/orgs/${id}`)
   },
-  addMember(orgId: string, input: { user_id: string; role?: string }) {
-    return apiRequest<OrganizationMember>(`/orgs/${orgId}/members`, {
-      method: 'POST',
-      body: input,
+  /** PATCH /orgs/{id}: owners and admins. */
+  rename(orgId: string, name: string) {
+    return apiRequest<Organization>(`/orgs/${orgId}`, { method: 'PATCH', body: { name: name.trim() } })
+  },
+  /** DELETE /orgs/{id}: owners only. Its projects become their creators' personal projects. */
+  remove(orgId: string) {
+    return apiRequest<{ deleted: boolean; org_id: string; projects_made_personal: number }>(`/orgs/${orgId}`, {
+      method: 'DELETE',
     })
+  },
+  leave(orgId: string) {
+    return apiRequest<{ left: boolean; org_id: string }>(`/orgs/${orgId}/leave`, { method: 'POST' })
+  },
+  /** Adds someone by email (an invite when they have no account yet) or by user ID. */
+  addMember(orgId: string, input: { email: string; role?: string } | { user_id: string; role?: string }) {
+    const body: Record<string, string> = {}
+    if ('email' in input) body.email = input.email.trim()
+    else body.user_id = input.user_id.trim()
+    if (input.role) body.role = input.role.toUpperCase()
+    return apiRequest<AddOrgMemberResult>(`/orgs/${orgId}/members`, { method: 'POST', body })
   },
   setMemberRole(orgId: string, userId: string, role: string) {
     return apiRequest<OrganizationMember>(`/orgs/${orgId}/members/${userId}/role`, {
@@ -32,11 +47,13 @@ export const orgsApi = {
   removeMember(orgId: string, userId: string) {
     return apiRequest(`/orgs/${orgId}/members/${userId}`, { method: 'DELETE' })
   },
-  createProject(
-    orgId: string,
-    input: { folder_name: string; display_name?: string; canonical_url?: string },
-  ) {
+  /** A new project in this organization. */
+  createProject(orgId: string, input: { display_name: string; folder_name?: string }) {
     return apiRequest<Project>(`/orgs/${orgId}/projects`, { method: 'POST', body: input })
+  },
+  /** Moves one of your existing projects into this organization. */
+  attachProject(orgId: string, projectId: string) {
+    return apiRequest<Project>(`/orgs/${orgId}/projects`, { method: 'POST', body: { project_id: projectId } })
   },
   storage(orgId: string) {
     return apiRequest<OrgStorageReport>(`/orgs/${orgId}/storage`)
@@ -73,10 +90,6 @@ export const orgsApi = {
   revokeInvite(orgId: string, inviteId: string) {
     return apiRequest<{ revoked: boolean }>(`/orgs/${orgId}/invites/${inviteId}`, { method: 'DELETE' })
   },
-  /** Join an org with the code from an invite email (POST /orgs/invites/accept). */
-  acceptInvite(token: string) {
-    return apiRequest<OrganizationMember>('/orgs/invites/accept', { method: 'POST', body: { token } })
-  },
   setCapture(projectId: string, enabled: boolean) {
     return apiRequest<{ project_id: string; enabled: boolean }>(`/projects/${projectId}/capture`, {
       method: 'PUT',
@@ -84,6 +97,11 @@ export const orgsApi = {
     })
   },
 }
+
+/** POST /orgs/{id}/members: an existing account is added; anyone else gets an invite. */
+export type AddOrgMemberResult =
+  | (OrganizationMember & { added?: undefined; invited?: false })
+  | { added: false; invited: true; email_sent: boolean; invite: OrgInvite }
 
 export type OrgStorageReport = {
   members: { user_id: string; session_count: number; last_active_at?: string }[]

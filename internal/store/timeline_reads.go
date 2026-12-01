@@ -182,7 +182,7 @@ const legacyReadableProjectsSQL = `
 	UNION
 	SELECT p3.id FROM projects p3
 	JOIN organization_members om ON om.org_id = p3.org_id
-	WHERE om.user_id = $1::uuid AND UPPER(om.role) IN ('ADMIN', 'OWNER')`
+	WHERE om.user_id = $1::uuid`
 
 // ListLegacyTimeline: see LegacyTimelineStore. One query replaces a
 // per-project listing plus one grant lookup per snapshot.

@@ -276,6 +276,8 @@ func newStrictServer(t *testing.T, cap *strictCapture) *httptest.Server {
 				CanonicalURL string `json:"canonical_url"`
 				RootCommit   string `json:"root_commit"`
 				FolderName   string `json:"folder_name"`
+				MachineID    string `json:"machine_id"`
+				Path         string `json:"path"`
 			}
 			if !decodeStrict(t, r, &req) {
 				w.WriteHeader(http.StatusBadRequest)
@@ -288,7 +290,7 @@ func newStrictServer(t *testing.T, cap *strictCapture) *httptest.Server {
 			cap.gotResolve = true
 			cap.resolveBody = map[string]any{
 				"canonical_url": req.CanonicalURL, "root_commit": req.RootCommit,
-				"folder_name": req.FolderName,
+				"folder_name": req.FolderName, "machine_id": req.MachineID, "path": req.Path,
 			}
 			_ = json.NewEncoder(w).Encode(map[string]string{"id": "proj-123"})
 		case "/workspaces/register":

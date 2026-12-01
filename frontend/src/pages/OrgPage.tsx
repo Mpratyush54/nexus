@@ -1,55 +1,55 @@
-import { Building2, Copy, FolderPlus, KeyRound, Plus, RefreshCw, UserPlus } from 'lucide-react'
+import { Building2, FolderInput, FolderPlus, KeyRound, LogOut, Pencil, Plus, RefreshCw, Trash2, UserPlus } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { PageHeader } from '@/components/PageHeader'
 import { TeamTabs } from '@/components/TeamTabs'
+import { InviteResult } from '@/components/projects/InviteResult'
+import { ConfirmDialog, Dialog, inputClass } from '@/components/projects/ProjectDialogs'
+import { ProjectMeta } from '@/components/projects/ProjectMeta'
 import { Button } from '@/components/ui/Button'
 import { GlassPanel } from '@/components/ui/GlassPanel'
 import { StatusPill } from '@/components/ui/StatusPill'
 import { useToast } from '@/components/ui/Toast'
 import { orgsApi, type OrgInvite } from '@/api/orgs'
 import {
+  useAcceptInvite,
   useAddOrgMember,
+  useAttachOrgProject,
   useCreateOrg,
   useCreateOrgProject,
+  useDeleteOrg,
+  useLeaveOrg,
   useOrg,
   useOrgs,
   useRemoveOrgMember,
+  useRenameOrg,
   useSetOrgMemberRole,
 } from '@/hooks/useOrgs'
+import { useProjects } from '@/hooks/useProjects'
 import { initialsOf, usePeople } from '@/hooks/usePeople'
 import { queryKeys } from '@/lib/query-keys'
-import { MEMBER_ID_HELP, memberIdProblem, normalizeMemberId } from '@/lib/member-id'
-import { projectLabel, projectSubtitle } from '@/lib/project-label'
+import { projectLabel } from '@/lib/project-label'
+import {
+  addOutcome,
+  extractInviteCode,
+  isPendingInvite,
+  looksLikeEmail,
+  projectAbilities,
+  roleLabel,
+  teamErrorText,
+  type AddOutcome,
+} from '@/lib/teams'
 import { useAuth } from '@/providers/AuthProvider'
-import { ApiError } from '@/types/api'
 import { formatRelative } from '@/utils/format'
 
 const ROLE_HELP: Record<string, string> = {
   OWNER: 'Full control, including other owners',
-  ADMIN: 'Adds people and projects',
-  MEMBER: 'Opens the organization’s projects',
+  ADMIN: 'Adds people and manages every project here',
+  MEMBER: 'Opens and edits the organization’s projects',
 }
 
-/** "OWNER" → "Owner". Roles arrive in either case. */
-function roleLabel(role: string) {
-  const r = role.trim().toLowerCase()
-  return r ? r[0].toUpperCase() + r.slice(1) : r
-}
-
-const inputClass =
-  'h-10 w-full rounded-lg border border-border bg-raised px-3 text-sm text-fg outline-none focus:border-amber'
-
-function errorText(err: unknown, fallback = 'Something went wrong') {
-  if (err instanceof ApiError) {
-    if (err.status === 403) return 'You don’t have access to this. Ask an owner or admin of the organization.'
-    if (err.status === 404) return 'Not found. It may have been removed.'
-    if (err.status === 501) return 'This server doesn’t support organizations yet.'
-    return err.message
-  }
-  return err instanceof Error ? err.message : fallback
-}
+const errorText = teamErrorText
 
 function Section({
   title,
@@ -66,8 +66,8 @@ function Section({
 }) {
   return (
     <GlassPanel id={id} className="scroll-mt-24 space-y-4 p-5">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 flex-1 basis-60">
           <h2 className="text-sm font-medium text-fg">{title}</h2>
           {description ? <p className="mt-0.5 text-xs text-fg-dim">{description}</p> : null}
         </div>
@@ -114,7 +114,7 @@ export function OrgPage() {
       <TeamTabs />
       <PageHeader
         title="Team & org"
-        description="An organization groups people and projects, so everyone in it can open the same chats and memory."
+        description="An organization groups people and projects. Everyone in it can open its projects’ chats and memory."
         actions={
           <>
             <Button
@@ -167,12 +167,13 @@ export function OrgPage() {
         />
       ) : null}
       {panel === 'join' ? (
-        <JoinOrgForm
+        <JoinForm
           initialCode={inviteCode}
-          onDone={(orgId) => {
+          onJoinedOrg={(orgId) => {
             setPanel('none')
             choose(orgId)
           }}
+          onJoinedProject={() => setPanel('none')}
           onCancel={() => setPanel('none')}
         />
       ) : null}
@@ -196,8 +197,8 @@ export function OrgPage() {
           <Building2 className="h-5 w-5 text-amber" aria-hidden />
           <h2 className="text-base font-medium text-fg">You’re not in an organization yet</h2>
           <p className="max-w-lg text-sm text-fg-dim">
-            Your own projects work without one. Create an organization to share projects with teammates, or
-            paste the code from an invite email to join one.
+            Your own projects work without one, and you can share any project with people directly. Create an
+            organization when a group of people should open the same projects, or join one with an invite code.
           </p>
           <div className="flex flex-wrap gap-2">
             <Button type="button" size="sm" onClick={() => setPanel('create')}>
@@ -209,7 +210,13 @@ export function OrgPage() {
           </div>
         </GlassPanel>
       ) : selected ? (
-        <OrgDetail orgId={selected} />
+        <OrgDetail
+          orgId={selected}
+          onGone={() => {
+            setSelected(null)
+            navigate('/app/org', { replace: true })
+          }}
+        />
       ) : null}
     </div>
   )
@@ -250,60 +257,59 @@ function CreateOrgForm({ onDone, onCancel }: { onDone: (id: string) => void; onC
   )
 }
 
-function JoinOrgForm({
-  onDone,
+function JoinForm({
+  onJoinedOrg,
+  onJoinedProject,
   onCancel,
   initialCode = '',
 }: {
-  onDone: (orgId: string) => void
+  onJoinedOrg: (orgId: string) => void
+  onJoinedProject: () => void
   onCancel: () => void
   initialCode?: string
 }) {
-  const qc = useQueryClient()
   const { push } = useToast()
+  const { setProjectId } = useAuth()
+  const navigate = useNavigate()
   const [code, setCode] = useState(initialCode)
-  const accept = useMutation({
-    mutationFn: (token: string) => orgsApi.acceptInvite(token),
-    onSuccess: (member) => {
-      void qc.invalidateQueries({ queryKey: queryKeys.orgs.all })
-      void qc.invalidateQueries({ queryKey: queryKeys.project.list })
-      push({ title: 'You joined the organization', detail: `Role: ${roleLabel(member.role)}`, tone: 'teal' })
-      onDone(member.org_id)
-    },
-  })
-  const failure = accept.error instanceof ApiError
-    ? accept.error.status === 410
-      ? 'This invite has expired. Ask for a new one.'
-      : accept.error.status === 404
-        ? 'That code doesn’t match an invite. Check it was copied in full.'
-        : accept.error.status === 409
-          ? 'This invite was already used.'
-          : accept.error.message
-    : accept.error
-      ? errorText(accept.error)
-      : null
+  const accept = useAcceptInvite()
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    const t = extractInviteCode(code)
+    if (!t) return
+    accept.mutate(t, {
+      onSuccess: (res) => {
+        if (res.kind === 'project') {
+          const name = res.project_name || (res.project ? projectLabel(res.project) : 'the project')
+          push({ title: `You joined ${name}`, detail: `Role: ${roleLabel(res.role)}`, tone: 'teal' })
+          setProjectId(res.project_id)
+          onJoinedProject()
+          navigate('/app/team')
+          return
+        }
+        push({ title: `You joined ${res.org_name || 'the organization'}`, detail: `Role: ${roleLabel(res.role)}`, tone: 'teal' })
+        onJoinedOrg(res.org_id)
+      },
+    })
+  }
   return (
     <GlassPanel className="p-5">
-      <form
-        onSubmit={(e) => {
-          e.preventDefault()
-          const t = code.trim()
-          if (t) accept.mutate(t)
-        }}
-        className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end"
-      >
+      <form onSubmit={submit} className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
         <label className="block">
           <span className="mb-1 block text-xs text-fg-dim">
-            {initialCode ? 'Your invite code is filled in. Select Join to accept.' : 'Invite code from your email'}
+            {initialCode
+              ? 'Your invite code is filled in. Select Join to accept.'
+              : 'Invite code or link, for a project or an organization'}
           </span>
           <input
             value={code}
             onChange={(e) => setCode(e.target.value)}
             required
+            autoFocus={!initialCode}
             autoComplete="off"
             spellCheck={false}
             className={`${inputClass} font-mono`}
-            placeholder="Paste the code"
+            placeholder="Paste the code or link"
           />
         </label>
         <div className="flex gap-2">
@@ -315,14 +321,19 @@ function JoinOrgForm({
           </Button>
         </div>
       </form>
-      {failure ? <p className="mt-2 text-xs text-danger">{failure}</p> : null}
+      {accept.isError ? (
+        <p role="alert" className="mt-2 text-xs text-danger">
+          {teamErrorText(accept.error)}
+        </p>
+      ) : null}
     </GlassPanel>
   )
 }
 
-function OrgDetail({ orgId }: { orgId: string }) {
+function OrgDetail({ orgId, onGone }: { orgId: string; onGone: () => void }) {
   const { user } = useAuth()
   const detail = useOrg(orgId)
+  const [dialog, setDialog] = useState<'none' | 'rename' | 'leave' | 'delete'>('none')
 
   const myRole = useMemo(() => {
     const uid = user?.userId
@@ -370,11 +381,38 @@ function OrgDetail({ orgId }: { orgId: string }) {
             {org.created_at ? ` · created ${formatRelative(org.created_at)}` : ''}
           </p>
         </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {canManage ? (
+            <Button type="button" size="sm" variant="secondary" onClick={() => setDialog('rename')}>
+              <Pencil className="h-3.5 w-3.5" />
+              Rename
+            </Button>
+          ) : null}
+          <Button type="button" size="sm" variant="ghost" onClick={() => setDialog('leave')}>
+            <LogOut className="h-3.5 w-3.5" />
+            Leave
+          </Button>
+          {isOwner ? (
+            <Button type="button" size="sm" variant="ghost" className="hover:text-danger" onClick={() => setDialog('delete')}>
+              <Trash2 className="h-3.5 w-3.5" />
+              Delete
+            </Button>
+          ) : null}
+        </div>
       </GlassPanel>
+      <OrgDialogs
+        key={dialog}
+        kind={dialog}
+        orgId={orgId}
+        name={org.name}
+        projectCount={detail.data.projects.length}
+        onClose={() => setDialog('none')}
+        onGone={onGone}
+      />
 
       <MembersSection orgId={orgId} members={detail.data.members} isOwner={isOwner} canManage={canManage} />
-      {canManage ? <InvitesSection orgId={orgId} isOwner={isOwner} /> : null}
-      <ProjectsSection orgId={orgId} projects={detail.data.projects} canManage={canManage} />
+      {canManage ? <InvitesSection orgId={orgId} orgName={org.name} isOwner={isOwner} /> : null}
+      <ProjectsSection orgId={orgId} orgName={org.name} projects={detail.data.projects} canManage={canManage} />
       <AdminTools orgId={orgId} canManage={canManage} />
     </div>
   )
@@ -387,7 +425,7 @@ function MembersSection({
   canManage,
 }: {
   orgId: string
-  members: { user_id: string; role: string; created_at?: string }[]
+  members: { user_id: string; role: string; name?: string; created_at?: string }[]
   isOwner: boolean
   canManage: boolean
 }) {
@@ -396,42 +434,18 @@ function MembersSection({
   const { push } = useToast()
   const setRole = useSetOrgMemberRole(orgId)
   const remove = useRemoveOrgMember(orgId)
-  const addMember = useAddOrgMember(orgId)
-  const [memberId, setMemberId] = useState('')
-  const [role, setNewRole] = useState('MEMBER')
   const assignable = isOwner ? ['OWNER', 'ADMIN', 'MEMBER'] : ['ADMIN', 'MEMBER']
-
-  const onAdd = (e: FormEvent) => {
-    e.preventDefault()
-    const id = normalizeMemberId(memberId)
-    if (!id) return
-    const problem = memberIdProblem(id, { emailInviteHere: true })
-    if (problem) {
-      push({ ...problem, tone: 'amber' })
-      return
-    }
-    addMember.mutate(
-      { user_id: id, role },
-      {
-        onSuccess: () => {
-          push({ title: 'Member added', detail: nameFor(id), tone: 'teal' })
-          setMemberId('')
-        },
-        onError: (err) => push({ title: 'Couldn’t add member', detail: errorText(err), tone: 'danger' }),
-      },
-    )
-  }
 
   return (
     <Section
       title="People"
-      description={canManage ? 'Change roles or remove people. Invite new people by email below.' : 'Only owners and admins can change membership.'}
+      description={canManage ? 'Change roles or remove people. Add new people by email below.' : 'Only owners and admins can change membership.'}
       aside={<StatusPill tone="accent">{`${members.length}`}</StatusPill>}
     >
       <ul className="divide-y divide-border">
         {members.map((m) => {
           const isSelf = m.user_id === user?.userId
-          const label = nameFor(m.user_id, { you: false })
+          const label = m.name && m.name !== m.user_id ? m.name : nameFor(m.user_id, { you: false })
           const lockOwner = m.role === 'OWNER' && !isOwner
           return (
             <li key={m.user_id} className="flex flex-wrap items-center gap-3 py-3">
@@ -491,74 +505,26 @@ function MembersSection({
           )
         })}
       </ul>
-      {canManage ? (
-        <details className="rounded-lg border border-border/70 px-3 py-2">
-          <summary className="cursor-pointer text-xs text-fg-dim">Add someone by user ID instead</summary>
-          <form onSubmit={onAdd} className="mt-3 flex flex-wrap items-end gap-2">
-            <label className="block min-w-0 flex-1">
-              <span className="mb-1 block text-xs text-fg-dim">User ID</span>
-              <input
-                value={memberId}
-                onChange={(e) => setMemberId(e.target.value)}
-                placeholder="1b2c3d4e-5f60-…"
-                autoComplete="off"
-                spellCheck={false}
-                className={`${inputClass} font-mono`}
-              />
-              <span className="mt-1 block text-[11px] text-muted">{MEMBER_ID_HELP}</span>
-            </label>
-            <select
-              aria-label="Role"
-              value={role}
-              onChange={(e) => setNewRole(e.target.value)}
-              className="h-10 rounded-lg border border-border bg-raised px-2 text-xs text-fg outline-none focus:border-amber"
-            >
-              {assignable.map((r) => (
-                <option key={r} value={r}>
-                  {roleLabel(r)}
-                </option>
-              ))}
-            </select>
-            <Button type="submit" size="sm" disabled={addMember.isPending}>
-              <UserPlus className="h-3.5 w-3.5" />
-              Add
-            </Button>
-          </form>
-        </details>
-      ) : null}
     </Section>
   )
 }
 
-function pendingInvite(inv: OrgInvite) {
-  if (inv.accepted_at || inv.revoked_at) return false
-  if (inv.expires_at && new Date(inv.expires_at).getTime() < Date.now()) return false
-  return true
-}
-
-function InvitesSection({ orgId, isOwner }: { orgId: string; isOwner: boolean }) {
+function InvitesSection({ orgId, orgName, isOwner }: { orgId: string; orgName: string; isOwner: boolean }) {
   const qc = useQueryClient()
   const { push } = useToast()
   const [email, setEmail] = useState('')
   const [role, setRole] = useState('MEMBER')
-  const [fresh, setFresh] = useState<OrgInvite | null>(null)
+  const [fresh, setFresh] = useState<(AddOutcome & { email: string }) | null>(null)
   const invites = useQuery({
     queryKey: queryKeys.orgs.invites(orgId),
     queryFn: () => orgsApi.listInvites(orgId),
   })
-  const create = useMutation({
-    mutationFn: (input: { email: string; role: string }) => orgsApi.createInvite(orgId, input),
-    onSuccess: (inv) => {
-      setFresh(inv)
-      setEmail('')
-      void qc.invalidateQueries({ queryKey: queryKeys.orgs.invites(orgId) })
-    },
-  })
+  const add = useAddOrgMember(orgId)
   const revoke = useMutation({
     mutationFn: (id: string) => orgsApi.revokeInvite(orgId, id),
     onSuccess: () => void qc.invalidateQueries({ queryKey: queryKeys.orgs.invites(orgId) }),
   })
-  const pending = (invites.data?.items ?? []).filter(pendingInvite)
+  const pending = (invites.data?.items ?? []).filter((inv: OrgInvite) => isPendingInvite(inv))
   const roles = isOwner ? ['OWNER', 'ADMIN', 'MEMBER'] : ['ADMIN', 'MEMBER']
   // The Team page's "Invite by email" links to #invite: bring the form into view.
   const location = useLocation()
@@ -573,15 +539,27 @@ function InvitesSection({ orgId, isOwner }: { orgId: string; isOwner: boolean })
   return (
     <Section
       id="invite"
-      title="Invite people"
-      description="Invite by email. They get a link that adds them to this organization."
+      title="Add people"
+      description="Enter their email. People who already use Nexus join right away; anyone else gets an invite to pass on."
       aside={pending.length ? <StatusPill tone="amber">{`${pending.length} pending`}</StatusPill> : null}
     >
       <form
         onSubmit={(e) => {
           e.preventDefault()
           const v = email.trim()
-          if (v) create.mutate({ email: v, role })
+          if (!looksLikeEmail(v)) return
+          setFresh(null)
+          add.mutate(
+            { email: v, role },
+            {
+              onSuccess: (res) => {
+                const outcome = addOutcome(res, v)
+                setEmail('')
+                if (outcome.kind === 'added') push({ title: 'Added', detail: `${v} is now in ${orgName}.`, tone: 'teal' })
+                else setFresh({ ...outcome, email: outcome.email || v })
+              },
+            },
+          )
         }}
         className="flex flex-wrap items-end gap-2"
       >
@@ -609,34 +587,18 @@ function InvitesSection({ orgId, isOwner }: { orgId: string; isOwner: boolean })
             </option>
           ))}
         </select>
-        <Button type="submit" size="sm" disabled={create.isPending}>
-          {create.isPending ? 'Sending…' : 'Send invite'}
+        <Button type="submit" size="sm" disabled={add.isPending}>
+          <UserPlus className="h-3.5 w-3.5" />
+          {add.isPending ? 'Adding…' : 'Add'}
         </Button>
       </form>
-      {create.isError ? <p className="text-xs text-danger">{errorText(create.error)}</p> : null}
-      {fresh?.token ? (
-        <div className="space-y-1 rounded-lg border border-teal/30 bg-teal/5 px-3 py-2.5">
-          <p className="text-xs text-fg">
-            Invite sent to {fresh.email}. If the email doesn’t arrive, send them this code to paste under “Join with a code”:
-          </p>
-          <div className="flex items-center gap-2">
-            <code className="min-w-0 flex-1 break-all font-mono text-[11px] text-fg-dim">{fresh.token}</code>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              aria-label="Copy invite code"
-              onClick={() => {
-                void navigator.clipboard?.writeText(fresh.token ?? '').then(
-                  () => push({ title: 'Code copied', tone: 'teal' }),
-                  () => push({ title: 'Couldn’t copy', detail: 'Select the code and copy it by hand.', tone: 'amber' }),
-                )
-              }}
-            >
-              <Copy className="h-3.5 w-3.5" />
-            </Button>
-          </div>
-        </div>
+      {add.isError ? (
+        <p role="alert" className="text-xs text-danger">
+          {errorText(add.error)}
+        </p>
+      ) : null}
+      {fresh?.kind === 'invited' ? (
+        <InviteResult email={fresh.email} token={fresh.token} emailSent={fresh.emailSent} place={orgName} onDismiss={() => setFresh(null)} />
       ) : null}
 
       {invites.isLoading ? (
@@ -647,7 +609,7 @@ function InvitesSection({ orgId, isOwner }: { orgId: string; isOwner: boolean })
         <p className="text-xs text-muted">No pending invites.</p>
       ) : (
         <ul className="divide-y divide-border">
-          {pending.map((inv) => (
+          {pending.map((inv: OrgInvite) => (
             <li key={inv.id} className="flex flex-wrap items-center gap-3 py-2.5">
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm text-fg">{inv.email}</p>
@@ -681,10 +643,12 @@ function InvitesSection({ orgId, isOwner }: { orgId: string; isOwner: boolean })
 
 function ProjectsSection({
   orgId,
+  orgName,
   projects,
   canManage,
 }: {
   orgId: string
+  orgName: string
   projects: { id: string; folder_name?: string; display_name?: string; canonical_url?: string }[]
   canManage: boolean
 }) {
@@ -692,10 +656,11 @@ function ProjectsSection({
   const navigate = useNavigate()
   const { push } = useToast()
   const qc = useQueryClient()
+  const mine = useProjects()
   const createProject = useCreateOrgProject(orgId)
-  const [folder, setFolder] = useState('')
-  const [display, setDisplay] = useState('')
-  const [adding, setAdding] = useState(false)
+  const attach = useAttachOrgProject(orgId)
+  const [name, setName] = useState('')
+  const [panel, setPanel] = useState<'none' | 'new' | 'existing'>('none')
   const storage = useQuery({
     queryKey: queryKeys.orgs.storage(orgId),
     enabled: canManage,
@@ -708,72 +673,112 @@ function ProjectsSection({
       void qc.invalidateQueries({ queryKey: queryKeys.orgs.audit(orgId) })
     },
   })
+  // Your projects that can move here: not already here, and you manage them.
+  const movable = (mine.data ?? []).filter((p) => p.org_id !== orgId && projectAbilities(p).move)
+  const summaries = new Map((mine.data ?? []).map((p) => [p.id, p]))
+  const toggle = (next: 'new' | 'existing') => setPanel((v) => (v === next ? 'none' : next))
 
   return (
     <Section
       title="Projects"
-      description="Everyone in the organization can open these projects."
+      description="Everyone in the organization can open and edit these projects. Owners and admins manage them."
       aside={
-        canManage ? (
-          <Button type="button" size="sm" variant="secondary" onClick={() => setAdding((v) => !v)}>
-            <FolderPlus className="h-3.5 w-3.5" />
-            Add project
+        <div className="flex flex-wrap gap-1.5 whitespace-nowrap">
+          <Button type="button" size="sm" variant={panel === 'existing' ? 'primary' : 'secondary'} onClick={() => toggle('existing')}>
+            <FolderInput className="h-3.5 w-3.5" />
+            Add existing
           </Button>
-        ) : null
+          <Button type="button" size="sm" variant={panel === 'new' ? 'primary' : 'secondary'} onClick={() => toggle('new')}>
+            <FolderPlus className="h-3.5 w-3.5" />
+            New project
+          </Button>
+        </div>
       }
     >
-      {adding ? (
+      {panel === 'new' ? (
         <form
           onSubmit={(e) => {
             e.preventDefault()
-            const f = folder.trim()
-            if (!f) return
+            const n = name.trim()
+            if (!n) return
             createProject.mutate(
-              { folder_name: f, display_name: display.trim() || undefined },
+              { display_name: n },
               {
                 onSuccess: (p) => {
-                  push({ title: 'Project added', detail: projectLabel(p), tone: 'teal' })
-                  setFolder('')
-                  setDisplay('')
-                  setAdding(false)
-                  void qc.invalidateQueries({ queryKey: queryKeys.project.list })
+                  push({ title: 'Project created', detail: `${projectLabel(p)} · ${orgName}`, tone: 'teal' })
+                  setName('')
+                  setPanel('none')
                 },
-                onError: (err) => push({ title: 'Couldn’t add project', detail: errorText(err), tone: 'danger' }),
               },
             )
           }}
-          className="grid gap-2 sm:grid-cols-[1fr_1fr_auto] sm:items-end"
+          className="flex flex-wrap items-end gap-2 rounded-lg border border-border bg-raised/30 p-3"
         >
-          <label className="block">
-            <span className="mb-1 block text-xs text-fg-dim">Folder name (as on disk)</span>
-            <input value={folder} onChange={(e) => setFolder(e.target.value)} required placeholder="my-repo" className={`${inputClass} font-mono`} />
+          <label className="block min-w-[12rem] flex-1">
+            <span className="mb-1 block text-xs text-fg-dim">Project name</span>
+            <input autoFocus value={name} onChange={(e) => setName(e.target.value)} required maxLength={200} placeholder="Checkout service" className={inputClass} />
           </label>
-          <label className="block">
-            <span className="mb-1 block text-xs text-fg-dim">Display name (optional)</span>
-            <input value={display} onChange={(e) => setDisplay(e.target.value)} placeholder="My Repo" className={inputClass} />
-          </label>
-          <Button type="submit" size="sm" disabled={createProject.isPending}>
-            {createProject.isPending ? 'Adding…' : 'Add'}
+          <Button type="submit" size="md" disabled={createProject.isPending || !name.trim()}>
+            {createProject.isPending ? 'Creating…' : 'Create'}
           </Button>
+          {createProject.isError ? <p className="basis-full text-xs text-danger">{errorText(createProject.error)}</p> : null}
         </form>
       ) : null}
+      {panel === 'existing' ? (
+        <div className="space-y-2 rounded-lg border border-border bg-raised/30 p-3">
+          <p className="text-xs text-fg-dim">
+            Pick one of your projects to move into {orgName}. Its chats, memory and linked folders come with it, and everyone here can open it.
+          </p>
+          {mine.isLoading ? (
+            <p className="text-xs text-muted">Loading your projects…</p>
+          ) : movable.length === 0 ? (
+            <p className="text-xs text-muted">
+              None to add. Only projects you own or manage can be moved, and the ones here already are.
+            </p>
+          ) : (
+            <ul className="max-h-72 space-y-1.5 overflow-auto">
+              {movable.map((p) => (
+                <li key={p.id} className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2">
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm text-fg">{projectLabel(p)}</p>
+                    <ProjectMeta project={p} />
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={attach.isPending}
+                    onClick={() =>
+                      attach.mutate(p.id, {
+                        onSuccess: () => push({ title: `Moved to ${orgName}`, detail: projectLabel(p), tone: 'teal' }),
+                        onError: (err) => push({ title: 'Couldn’t move it', detail: errorText(err), tone: 'danger' }),
+                      })
+                    }
+                  >
+                    {attach.isPending && attach.variables === p.id ? 'Moving…' : 'Move here'}
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      ) : null}
       {projects.length === 0 ? (
-        <p className="text-sm text-muted">
-          No projects in this organization yet.{canManage ? ' Add one, or move work here from Desktop.' : ''}
-        </p>
+        <p className="text-sm text-muted">No projects here yet. Create one, or move in one of your own projects with “Add existing”.</p>
       ) : (
         <ul className="space-y-2">
           {projects.map((p) => {
             const row = storage.data?.projects?.find((item) => item.project_id === p.id)
             const captureOn = row ? row.capture_enabled : true
+            const full = summaries.get(p.id)
             return (
               <li key={p.id} className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-raised/40 px-3 py-2.5">
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm text-fg">{projectLabel(p)}</p>
-                  <p className="truncate font-mono text-[11px] text-muted">
-                    {projectSubtitle(p)}
-                    {row ? ` · ${row.session_count} chats` : ''}
-                  </p>
+                  <p className="truncate text-sm text-fg">{projectLabel(full ?? p)}</p>
+                  {full ? (
+                    <ProjectMeta project={full} showOrg={false} />
+                  ) : (
+                    <p className="truncate text-[11px] text-muted">{row ? `${row.session_count} chats` : ''}</p>
+                  )}
                 </div>
                 {canManage && row ? (
                   <Button
@@ -801,10 +806,10 @@ function ProjectsSection({
                   variant="secondary"
                   onClick={() => {
                     setProjectId(p.id)
-                    navigate('/app/memory')
+                    navigate('/app/dashboard')
                   }}
                 >
-                  Open memory
+                  Open
                 </Button>
               </li>
             )
@@ -813,6 +818,118 @@ function ProjectsSection({
       )}
     </Section>
   )
+}
+
+/** Rename, leave and delete for the organization. */
+function OrgDialogs({
+  kind,
+  orgId,
+  name,
+  projectCount,
+  onClose,
+  onGone,
+}: {
+  kind: 'none' | 'rename' | 'leave' | 'delete'
+  orgId: string
+  name: string
+  projectCount: number
+  onClose: () => void
+  onGone: () => void
+}) {
+  const { push } = useToast()
+  const rename = useRenameOrg(orgId)
+  const leave = useLeaveOrg(orgId)
+  const del = useDeleteOrg(orgId)
+  const [newName, setNewName] = useState(name)
+  if (kind === 'rename') {
+    return (
+      <Dialog title="Rename organization" description="Everyone in it sees the new name." onClose={onClose}>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            const n = newName.trim()
+            if (!n) return
+            rename.mutate(n, {
+              onSuccess: () => {
+                push({ title: 'Organization renamed', detail: n, tone: 'teal' })
+                onClose()
+              },
+            })
+          }}
+        >
+          <input autoFocus aria-label="Name" value={newName} onChange={(e) => setNewName(e.target.value)} maxLength={200} required className={inputClass} />
+          {rename.isError ? (
+            <p role="alert" className="mt-3 text-xs text-danger">
+              {errorText(rename.error)}
+            </p>
+          ) : null}
+          <div className="mt-5 flex justify-end gap-2">
+            <Button type="button" variant="ghost" size="sm" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button type="submit" size="sm" disabled={rename.isPending || !newName.trim()}>
+              {rename.isPending ? 'Saving…' : 'Save'}
+            </Button>
+          </div>
+        </form>
+      </Dialog>
+    )
+  }
+  if (kind === 'leave') {
+    return (
+      <ConfirmDialog
+        title={`Leave ${name}?`}
+        description="You’ll lose access to its projects, except ones you were added to directly. An owner or admin can add you back."
+        confirmLabel="Leave organization"
+        busyLabel="Leaving…"
+        danger
+        busy={leave.isPending}
+        error={leave.error}
+        onClose={onClose}
+        onConfirm={() =>
+          leave.mutate(undefined, {
+            onSuccess: () => {
+              push({ title: `You left ${name}` })
+              onClose()
+              onGone()
+            },
+          })
+        }
+      />
+    )
+  }
+  if (kind === 'delete') {
+    return (
+      <ConfirmDialog
+        title={`Delete ${name}?`}
+        description={
+          <>
+            The organization, its memberships and pending invites are removed.{' '}
+            {projectCount
+              ? `Its ${projectCount === 1 ? 'project stays' : `${projectCount} projects stay`}, with chats and memory, as a personal project of whoever created ${projectCount === 1 ? 'it' : 'each one'}. People lose access unless they were added to a project directly.`
+              : 'It has no projects.'}{' '}
+            This can’t be undone.
+          </>
+        }
+        confirmLabel="Delete organization"
+        busyLabel="Deleting…"
+        danger
+        busy={del.isPending}
+        error={del.error}
+        onClose={onClose}
+        onConfirm={() =>
+          del.mutate(undefined, {
+            onSuccess: () => {
+              push({ title: `${name} deleted` })
+              onClose()
+              onGone()
+            },
+          })
+        }
+      />
+    )
+  }
+  return null
 }
 
 /** Rare, admin-only tools stay folded away so the page reads as people + projects. */

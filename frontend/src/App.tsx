@@ -23,6 +23,7 @@ const NotificationsPage = lazy(() => import("@/pages/NotificationsPage").then((m
 const OnboardingPage = lazy(() => import("@/pages/OnboardingPage").then((m) => ({ default: m.OnboardingPage })));
 const NotFoundPage = lazy(() => import("@/pages/NotFoundPage").then((m) => ({ default: m.NotFoundPage })));
 const OrgPage = lazy(() => import("@/pages/OrgPage").then((m) => ({ default: m.OrgPage })));
+const ProjectsPage = lazy(() => import("@/pages/ProjectsPage").then((m) => ({ default: m.ProjectsPage })));
 const SettingsPage = lazy(() => import("@/pages/SettingsPage").then((m) => ({ default: m.SettingsPage })));
 const SignupPage = lazy(() => import("@/pages/SignupPage").then((m) => ({ default: m.SignupPage })));
 const TeamPage = lazy(() => import("@/pages/TeamPage").then((m) => ({ default: m.TeamPage })));
@@ -64,6 +65,7 @@ export default function App({ basename, demo = false }: { basename?: string; dem
                   <Route path="memory" element={<MemoryPage />} />
                   <Route path="agents" element={<Navigate to="/app/activity?advanced=agents" replace />} />
                   <Route path="team" element={<TeamPage />} />
+                  <Route path="projects" element={<ProjectsPage />} />
                   <Route path="org" element={<OrgPage />} />
                   <Route path="org/:orgId" element={<OrgPage />} />
                   <Route path="branches" element={<Navigate to="/app/memory?advanced=overlays" replace />} />

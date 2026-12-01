@@ -19,6 +19,7 @@ export const queryKeys = {
   team: {
     members: (projectId: string) => ['team', 'members', projectId] as const,
     roles: (projectId: string) => ['team', 'roles', projectId] as const,
+    invites: (projectId: string) => ['team', 'invites', projectId] as const,
     github: (projectId: string) => ['team', 'github', projectId] as const,
     githubRepos: (projectId: string) => ['team', 'github-repos', projectId] as const,
   },

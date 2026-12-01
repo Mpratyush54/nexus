@@ -317,9 +317,14 @@ func (m *MemStore) AcceptOrgInvite(ctx context.Context, token, userID string) (*
 		return nil, ErrInviteExpired
 	}
 	orgID, role, invitedBy := inv.OrgID, inv.Role, inv.InvitedBy
+	existing, isMember := m.orgMembers[orgID][userID]
 	m.mu.Unlock()
-	member, err := m.AddOrgMember(ctx, orgID, userID, role, invitedBy)
-	if err != nil {
+	var member *OrganizationMember
+	var err error
+	if isMember && orgRoleRank(existing) >= orgRoleRank(role) {
+		// Accepting never demotes an existing member.
+		member = &OrganizationMember{OrgID: orgID, UserID: userID, Role: existing}
+	} else if member, err = m.AddOrgMember(ctx, orgID, userID, role, invitedBy); err != nil {
 		return nil, err
 	}
 	now := time.Now().UTC()
@@ -584,8 +589,11 @@ func (s *PostgresStore) AcceptOrgInvite(ctx context.Context, token, userID strin
 	if time.Now().After(inv.ExpiresAt) {
 		return nil, ErrInviteExpired
 	}
-	member, err := s.AddOrgMember(ctx, inv.OrgID, userID, inv.Role, inv.InvitedBy)
-	if err != nil {
+	var member *OrganizationMember
+	if existing, rerr := s.GetOrgMemberRole(ctx, inv.OrgID, userID); rerr == nil && orgRoleRank(existing) >= orgRoleRank(inv.Role) {
+		// Accepting never demotes an existing member.
+		member = &OrganizationMember{OrgID: inv.OrgID, UserID: userID, Role: existing}
+	} else if member, err = s.AddOrgMember(ctx, inv.OrgID, userID, inv.Role, inv.InvitedBy); err != nil {
 		return nil, err
 	}
 	if _, err := s.pool.Exec(ctx, `UPDATE org_invites SET accepted_at = now() WHERE id = $1::uuid AND accepted_at IS NULL`, inv.ID); err != nil {

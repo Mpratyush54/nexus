@@ -1167,7 +1167,7 @@ func (s *PostgresStore) CanReadAgentSession(ctx context.Context, userID, session
 		        OR EXISTS (
 		          SELECT 1 FROM projects p
 		          JOIN organization_members om ON om.org_id = p.org_id
-		          WHERE p.id = s.project_id AND om.user_id = $1::uuid AND om.role IN ('ADMIN','OWNER')
+		          WHERE p.id = s.project_id AND om.user_id = $1::uuid
 		        )
 		      )
 		    )
@@ -1198,7 +1198,7 @@ func (s *PostgresStore) CanReadAgentSessionLive(ctx context.Context, userID, ses
 		        OR EXISTS (
 		          SELECT 1 FROM projects p
 		          JOIN organization_members om ON om.org_id = p.org_id
-		          WHERE p.id = s.project_id AND om.user_id = $1::uuid AND om.role IN ('ADMIN','OWNER')
+		          WHERE p.id = s.project_id AND om.user_id = $1::uuid
 		        )
 		      )
 		    )
@@ -1851,7 +1851,7 @@ func (s *PostgresStore) ListTimeline(ctx context.Context, q TimelineQuery) ([]Ti
 		      EXISTS (SELECT 1 FROM projects p WHERE p.id = s.project_id AND p.created_by = $1::uuid)
 		      OR EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id = s.project_id AND pm.user_id = $1::uuid)
 		      OR EXISTS (SELECT 1 FROM projects p JOIN organization_members om ON om.org_id = p.org_id
-		        WHERE p.id = s.project_id AND om.user_id = $1::uuid AND om.role IN ('ADMIN','OWNER'))
+		        WHERE p.id = s.project_id AND om.user_id = $1::uuid)
 		    ))
 		  ) AS can_read_live) acl
 		  WHERE (
@@ -1865,7 +1865,7 @@ func (s *PostgresStore) ListTimeline(ctx context.Context, q TimelineQuery) ([]Ti
 		        EXISTS (SELECT 1 FROM projects p WHERE p.id = s.project_id AND p.created_by = $1::uuid)
 		        OR EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id = s.project_id AND pm.user_id = $1::uuid)
 		        OR EXISTS (SELECT 1 FROM projects p JOIN organization_members om ON om.org_id = p.org_id
-		          WHERE p.id = s.project_id AND om.user_id = $1::uuid AND om.role IN ('ADMIN','OWNER'))
+		          WHERE p.id = s.project_id AND om.user_id = $1::uuid)
 		      )
 		    )
 		  )

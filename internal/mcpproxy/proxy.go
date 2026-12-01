@@ -185,6 +185,10 @@ func (c Config) Forward(ctx context.Context, frame []byte) ([]byte, error) {
 	req.Header.Set("User-Agent", firstNonEmpty(c.UserAgent, "nexus-mcp-proxy"))
 	if pid := strings.TrimSpace(c.ProjectID); pid != "" {
 		req.Header.Set("X-Nexus-Project", pid)
+	} else {
+		for k, v := range workspaceHeaders() {
+			req.Header.Set(k, v)
+		}
 	}
 	resp, err := c.client().Do(req)
 	if err != nil {

@@ -82,7 +82,8 @@ public sealed partial class MainWindow : Window
         // The collapsed rail opens the same project switcher as the sidebar.
         ProjectCompactButton.Click += (_, _) => _projectSwitcher.Open(ProjectCompactButton);
         DecorateFooter();
-        _projectSwitcher = new ProjectSwitcher(SwitcherProjects, () => _projectFilter, SetProjectFilter, ChatCountFor);
+        _projectSwitcher = new ProjectSwitcher(SwitcherProjects, () => _projectFilter, SetProjectFilter, ChatCountFor,
+            newProject: () => ShowSettings("projects:new"), manageProjects: () => ShowSettings("projects"));
         ProjectSwitcherHost.Content = _projectSwitcher;
         ShellState.Changed += (_, _) => DispatcherQueue.TryEnqueue(_projectSwitcher.Refresh);
         ApplyPaneProjectLayout();
@@ -838,6 +839,21 @@ public sealed partial class MainWindow : Window
 
     /// Ctrl+P, and File > Switch Project in the macOS menu bar.
     public void OpenProjectSwitcher() => _projectSwitcher.Open(Nav.IsPaneOpen ? null : ProjectCompactButton);
+
+    /// Re-reads the project list after a project was created, renamed,
+    /// moved, joined or deleted (Settings › Projects), so the switcher shows it.
+    public async Task ReloadProjectsAsync()
+    {
+        await BootstrapProjectsAsync();
+        _projectSwitcher.Refresh();
+    }
+
+    /// Shows a project's chats, as choosing it in the switcher does.
+    public void OpenProject(string projectId)
+    {
+        _projectSwitcher.Choose(projectId);
+        ShowTimeline();
+    }
 
     /// Turn count the chat list reported for a chat (-1 when unknown).
     public long ChatTurnCountFor(string sessionId) =>

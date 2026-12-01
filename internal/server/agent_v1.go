@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
@@ -314,24 +313,11 @@ func (s *Server) handleAgentMCP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "could not read body")
 		return
 	}
-	projectID := strings.TrimSpace(r.Header.Get("X-Nexus-Project"))
-	if projectID == "" {
-		// Best-effort: try to peek project_id from tools/call arguments later;
-		// for initialize/tools/list allow empty and resolve on call.
-		var peek struct {
-			Method string `json:"method"`
-			Params struct {
-				Arguments json.RawMessage `json:"arguments"`
-			} `json:"params"`
-		}
-		_ = json.Unmarshal(raw, &peek)
-		if len(peek.Params.Arguments) > 0 {
-			var args struct {
-				ProjectID string `json:"project_id"`
-			}
-			_ = json.Unmarshal(peek.Params.Arguments, &args)
-			projectID = strings.TrimSpace(args.ProjectID)
-		}
+	// Header, then tool-argument project_id, then the agent's folder
+	// (agent_mcp_workspace.go); initialize/tools/list may stay empty.
+	projectID, raw, ok := s.mcpProjectForCall(w, r, raw)
+	if !ok {
+		return
 	}
 	if projectID == "" {
 		if items, err := s.Store.ListProjectsForUser(r.Context(), authSubject(r)); err == nil && len(items) == 1 && items[0] != nil {

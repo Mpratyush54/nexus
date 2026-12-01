@@ -26,7 +26,7 @@ func (s *Server) registerOrgAdminRoutes() {
 	s.Mux.HandleFunc("POST /orgs/{id}/invites", s.requireAuth(s.handleOrgInviteCreate))
 	s.Mux.HandleFunc("GET /orgs/{id}/invites", s.requireAuth(s.handleOrgInviteList))
 	s.Mux.HandleFunc("DELETE /orgs/{id}/invites/{inviteId}", s.requireAuth(s.handleOrgInviteRevoke))
-	s.Mux.HandleFunc("POST /orgs/invites/accept", s.requireAuth(s.handleOrgInviteAccept))
+	s.Mux.HandleFunc("POST /orgs/invites/accept", s.requireAuth(s.handleInviteAccept)) // alias of POST /invites/accept
 	s.Mux.HandleFunc("GET /projects/{id}/capture", s.requireAuth(s.handleProjectCaptureGet))
 	s.Mux.HandleFunc("PUT /projects/{id}/capture", s.requireAuth(s.handleProjectCaptureSet))
 	s.registerLegalHoldRoutes()
@@ -405,6 +405,13 @@ func (s *Server) handleOrgInviteCreate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	s.deliverOrgInvite(r, id, inv)
+	writeJSON(w, http.StatusCreated, inv)
+}
+
+// deliverOrgInvite mails the invite link (when mail is configured) and
+// records the audit event. Reports whether the email went out.
+func (s *Server) deliverOrgInvite(r *http.Request, orgID string, inv *store.OrgInvite) bool {
 	emailSent := false
 	if s.Mail != nil && s.Mail.Configured() && strings.TrimSpace(inv.Email) != "" {
 		link := appPublicURL() + "/app/org?invite=" + url.QueryEscape(inv.Token)
@@ -417,10 +424,10 @@ func (s *Server) handleOrgInviteCreate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.recordAudit(r, store.AuditEvent{
-		TenantID: id, Action: "member.invited", ResourceKind: "org_invite", ResourceID: inv.ID,
+		TenantID: orgID, Action: "member.invited", ResourceKind: "org_invite", ResourceID: inv.ID,
 		Metadata: map[string]any{"email": inv.Email, "role": inv.Role, "email_sent": emailSent},
 	})
-	writeJSON(w, http.StatusCreated, inv)
+	return emailSent
 }
 
 func (s *Server) handleOrgInviteList(w http.ResponseWriter, r *http.Request) {

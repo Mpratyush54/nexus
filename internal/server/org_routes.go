@@ -7,7 +7,7 @@
 //	POST     /orgs/{id}/members
 //	PUT      /orgs/{id}/members/{userId}/role
 //	DELETE   /orgs/{id}/members/{userId}
-//	POST     /orgs/{id}/projects
+//	POST     /orgs/{id}/projects   (create, or attach with {project_id})
 //
 // Store methods live on both MemStore and PostgresStore; the orgStore seam
 // keeps the core Store interface unchanged (same pattern as memoryEditStore).
@@ -18,6 +18,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"central-memory/internal/store"
 )
@@ -60,6 +61,7 @@ type orgCreateRequest struct {
 
 type orgMemberAddRequest struct {
 	UserID string `json:"user_id"`
+	Email  string `json:"email"`
 	Role   string `json:"role"`
 }
 
@@ -68,6 +70,8 @@ type orgMemberRoleRequest struct {
 }
 
 type orgProjectCreateRequest struct {
+	// ProjectID attaches an existing project instead of creating one.
+	ProjectID    string `json:"project_id"`
 	FolderName   string `json:"folder_name"`
 	DisplayName  string `json:"display_name"`
 	CanonicalURL string `json:"canonical_url"`
@@ -244,17 +248,53 @@ func (s *Server) handleOrgMemberAdd(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	if strings.TrimSpace(req.UserID) == "" {
-		writeError(w, http.StatusBadRequest, "user_id is required")
+	userID := strings.TrimSpace(req.UserID)
+	email := strings.TrimSpace(req.Email)
+	if userID == "" && email == "" {
+		writeErrorReason(w, http.StatusBadRequest, reasonInvalidRequest, "user_id or email is required")
 		return
 	}
 	if !s.ownerMayChangeRole(w, r, os, id, "", req.Role, false) {
 		return
 	}
+	if userID == "" {
+		dir := s.directory()
+		if dir == nil {
+			writeErrorReason(w, http.StatusServiceUnavailable, reasonDirectoryDown, "Adding people by email is unavailable right now")
+			return
+		}
+		u, err := dir.GetByEmail(r.Context(), email)
+		switch {
+		case err == nil && u != nil:
+			userID = u.ID
+		case err == nil || errors.Is(err, store.ErrNotFound):
+			// No account yet: invite them; they join when they accept.
+			as, ok := s.orgAdminStore()
+			if !ok {
+				writeErrorReason(w, http.StatusNotImplemented, reasonUnsupported, "invites unavailable")
+				return
+			}
+			inv, ierr := as.CreateOrgInvite(r.Context(), id, email, req.Role, authSubject(r), time.Now().Add(14*24*time.Hour))
+			if ierr != nil {
+				if errors.Is(ierr, store.ErrNotFound) {
+					writeErrorReason(w, http.StatusNotFound, reasonOrgNotFound, "Team not found")
+					return
+				}
+				writeErrorReason(w, http.StatusBadRequest, reasonInvalidRequest, strings.TrimPrefix(ierr.Error(), "store: "))
+				return
+			}
+			sent := s.deliverOrgInvite(r, id, inv)
+			writeJSON(w, http.StatusCreated, map[string]any{"invited": true, "added": false, "email_sent": sent, "invite": inv})
+			return
+		default:
+			writeError(w, http.StatusInternalServerError, "could not look up that email")
+			return
+		}
+	}
 	if !s.enforcePlanDimension(w, r, store.OwnerOrg, id, "members") {
 		return
 	}
-	m, err := os.AddOrgMember(r.Context(), id, req.UserID, req.Role, authSubject(r))
+	m, err := os.AddOrgMember(r.Context(), id, userID, req.Role, authSubject(r))
 	if err != nil {
 		if strings.Contains(err.Error(), "invalid org role") {
 			writeError(w, http.StatusBadRequest, err.Error())
@@ -345,21 +385,36 @@ func (s *Server) handleOrgProjectCreate(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	id := strings.TrimSpace(r.PathValue("id"))
-	if !s.authorizeOrgAdmin(w, r, os, id) {
-		return
-	}
 	var req orgProjectCreateRequest
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	if strings.TrimSpace(req.FolderName) == "" {
-		writeError(w, http.StatusBadRequest, "folder_name is required")
+	if pid := strings.TrimSpace(req.ProjectID); pid != "" {
+		// Attach an existing project: same rules as PUT /projects/{id}/org.
+		s.setProjectOrg(w, r, pid, id, http.StatusOK)
+		return
+	}
+	if !s.authorizeOrgMember(w, r, os, id) {
+		return
+	}
+	if strings.TrimSpace(req.FolderName) == "" && strings.TrimSpace(req.DisplayName) == "" {
+		writeErrorReason(w, http.StatusBadRequest, reasonInvalidRequest, "folder_name or display_name is required")
 		return
 	}
 	if !s.enforcePlanDimension(w, r, store.OwnerOrg, id, "projects") {
 		return
 	}
-	p, err := os.CreateOrgProject(r.Context(), id, req.FolderName, req.DisplayName, req.CanonicalURL, req.RootCommit, authSubject(r))
+	var p *store.Project
+	var err error
+	if ts, ok := s.projectTeams(); ok {
+		p, err = ts.CreateProject(r.Context(), store.ProjectCreateInput{
+			DisplayName: req.DisplayName, FolderName: req.FolderName,
+			CanonicalURL: req.CanonicalURL, RootCommit: req.RootCommit,
+			OrgID: id, CreatedBy: authSubject(r),
+		})
+	} else {
+		p, err = os.CreateOrgProject(r.Context(), id, req.FolderName, req.DisplayName, req.CanonicalURL, req.RootCommit, authSubject(r))
+	}
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "organization not found")
@@ -368,5 +423,5 @@ func (s *Server) handleOrgProjectCreate(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, "could not create project: "+err.Error())
 		return
 	}
-	writeJSON(w, http.StatusCreated, p)
+	writeJSON(w, http.StatusCreated, s.projectSummary(r.Context(), authSubject(r), p))
 }

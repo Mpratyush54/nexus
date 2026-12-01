@@ -19,10 +19,11 @@ public sealed partial class SettingsPage
     [
         new("general", "General", "", "Appearance, startup, and how the Nexus window behaves."),
         new("account", "Account", "", "Your Nexus identity and the tokens your agents use."),
+        new("projects", "Projects", "", "Create projects, share them with people or an organization, and link folders on this computer."),
         new("workspaces", "Workspaces & capture", "", "Choose which folders Nexus monitors and how capture runs."),
         new("agents", "Agents", "", "What agents may do without asking, and connecting them to Nexus memory."),
         new("memory", "Memory", "", "Project briefs and who can see what Nexus captures."),
-        new("organizations", "Organizations", "", "Teams, invitations, and member roles."),
+        new("organizations", "Organizations", "", "Organizations, their members, invitations, and shared projects."),
         new("usage", "Usage", "", "How much Nexus you and your agents use."),
         new("privacy", "Privacy & diagnostics", "", "Crash reports, reporting a problem, and Nexus's log files."),
         new("advanced", "Advanced", "", "Sync, local cache, diagnostics, and version details.")
@@ -183,6 +184,7 @@ public sealed partial class SettingsPage
         "general" => LoadGeneralAsync(),
         "account" => LoadAccountSectionAsync(),
         "workspaces" => RefreshCaptureAsync(),
+        "projects" => LoadProjectsSectionAsync(),
         "agents" => LoadAgentsSectionAsync(),
         "memory" => LoadMemorySectionAsync(),
         "organizations" => RefreshOrganizationsAsync(),
@@ -196,6 +198,7 @@ public sealed partial class SettingsPage
         "general" => BuildGeneralSection(),
         "account" => BuildAccountSection(),
         "workspaces" => BuildWorkspacesSection(),
+        "projects" => BuildProjectsSection(),
         "agents" => BuildAgentsSection(),
         "memory" => BuildMemorySection(),
         "organizations" => BuildOrganizationSection(),
