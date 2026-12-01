@@ -138,6 +138,8 @@ type CloudError struct {
 	Status    int
 	Msg       string
 	RequestID string
+	// Reason is the server's error.reason machine code ("" when absent).
+	Reason string
 }
 
 // HTTPStatus is the server's HTTP status code.
@@ -162,14 +164,16 @@ func newCloudError(code int, status string, raw []byte) *CloudError {
 	var parsed struct {
 		Error json.RawMessage `json:"error"`
 	}
-	msg := ""
+	msg, reason := "", ""
 	if json.Unmarshal(raw, &parsed) == nil && len(parsed.Error) > 0 {
 		var inner struct {
 			Message string `json:"message"`
+			Reason  string `json:"reason"`
 		}
 		var plain string
 		if json.Unmarshal(parsed.Error, &inner) == nil && inner.Message != "" {
 			msg = inner.Message
+			reason = strings.TrimSpace(inner.Reason)
 		} else if json.Unmarshal(parsed.Error, &plain) == nil {
 			msg = plain
 		}
@@ -181,7 +185,7 @@ func newCloudError(code int, status string, raw []byte) *CloudError {
 			msg += ": " + body
 		}
 	}
-	return &CloudError{Status: code, Msg: capitalizeFirst(msg)}
+	return &CloudError{Status: code, Msg: capitalizeFirst(msg), Reason: reason}
 }
 
 // capitalizeFirst upper-cases the first rune (not byte) of s.

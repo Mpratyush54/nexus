@@ -72,6 +72,12 @@ type CaptureWorkspaceController interface {
 	ConfigureWorkspaces([]string) (any, error)
 }
 
+// CaptureWorkspaceAttacher binds a monitored folder to a chosen project
+// (workspaces.attach) and returns that folder's workspace detail row.
+type CaptureWorkspaceAttacher interface {
+	AttachWorkspace(ctx context.Context, path, projectID string) (any, error)
+}
+
 // Deps are the local subsystems nx_call can touch.
 type Deps struct {
 	Cloud            Cloud
@@ -186,6 +192,12 @@ func Methods() []string {
 		"projects.list",
 		"orgs.list", "orgs.create", "orgs.get", "orgs.member_role", "orgs.member_remove",
 		"orgs.invite_create", "orgs.invites", "orgs.invite_revoke", "orgs.invite_accept",
+		// Teams & projects (docs/teams-projects-api.md).
+		"projects.create", "projects.rename", "projects.delete", "projects.set_org",
+		"projects.members", "projects.member_add", "projects.member_role", "projects.member_remove",
+		"projects.invites", "projects.invite_revoke", "invites.accept",
+		"orgs.rename", "orgs.delete", "orgs.leave", "orgs.member_add",
+		"workspaces.attach",
 		"projects.capture_get",
 		"projects.capture_set",
 		"git.status",
@@ -213,6 +225,15 @@ func MarshalResult(result any, err error) []byte {
 	resp := map[string]any{"ok": err == nil}
 	if err != nil {
 		resp["error"] = err.Error()
+		// Machine-readable extras when the cloud said why (teams &
+		// projects routes send error.reason, e.g. invite_email_mismatch).
+		var ce *CloudError
+		if errors.As(err, &ce) {
+			resp["status"] = ce.Status
+			if ce.Reason != "" {
+				resp["error_code"] = ce.Reason
+			}
+		}
 	} else {
 		resp["result"] = result
 	}
@@ -673,6 +694,19 @@ func Call(ctx context.Context, method string, args json.RawMessage, deps Deps) (
 			return nil, errors.New("review and confirm the monitoring scope first")
 		}
 		return controller.ConfigureWorkspaces(request.Workspaces)
+	case "workspaces.attach":
+		attacher, ok := deps.Capture.(CaptureWorkspaceAttacher)
+		if !ok {
+			return nil, errors.New("linking folders is unavailable in this host")
+		}
+		path, projectID := argString(args, "path"), argString(args, "project_id")
+		if path == "" {
+			return nil, errors.New("folder path is required")
+		}
+		if projectID == "" {
+			return nil, errors.New("project id is required")
+		}
+		return attacher.AttachWorkspace(ctx, path, projectID)
 	case "capture.walk":
 		return captureWalk(deps, args)
 	case "capture.restore":
@@ -801,12 +835,33 @@ func cloudRequest(method string, args json.RawMessage) (httpMethod, path string,
 		}
 		body, _ := json.Marshal(map[string]string{"name": argString(args, "name"), "slug": argString(args, "slug")})
 		return http.MethodPost, "/orgs", body, nil
-	case "orgs.invite_accept":
+	case "orgs.invite_accept", "invites.accept":
+		// One server endpoint accepts org and project invites; the old
+		// path stays an alias.
 		if argString(args, "token") == "" {
 			return "", "", nil, errors.New("invitation code is required")
 		}
 		body, _ := json.Marshal(map[string]string{"token": argString(args, "token")})
+		if method == "invites.accept" {
+			return http.MethodPost, "/invites/accept", body, nil
+		}
 		return http.MethodPost, "/orgs/invites/accept", body, nil
+	case "projects.create":
+		name := argString(args, "display_name", "name")
+		if name == "" {
+			return "", "", nil, errors.New("project name is required")
+		}
+		payload := map[string]string{"display_name": name}
+		if orgID := argString(args, "org_id"); orgID != "" {
+			payload["org_id"] = orgID
+		}
+		body, _ := json.Marshal(payload)
+		return http.MethodPost, "/projects", body, nil
+	case "projects.rename", "projects.delete", "projects.set_org", "projects.members", "projects.member_add",
+		"projects.member_role", "projects.member_remove", "projects.invites", "projects.invite_revoke":
+		return projectTeamRequest(method, args)
+	case "orgs.rename", "orgs.delete", "orgs.leave", "orgs.member_add":
+		return orgTeamRequest(method, args)
 	case "orgs.get", "orgs.member_role", "orgs.member_remove", "orgs.invite_create", "orgs.invites", "orgs.invite_revoke":
 		orgID := argString(args, "org_id", "id")
 		if orgID == "" {

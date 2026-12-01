@@ -833,11 +833,25 @@ func (d *Daemon) Register(ctx context.Context, serverURL string) error {
 		return fmt.Errorf("daemon: resolve project: %w", err)
 	}
 	if err := d.registerWorkspace(ctx, base, userID, project.ID); err != nil {
+		if IsAccessDenied(err) {
+			return &AccessDeniedError{Project: project, Err: err}
+		}
 		return err
 	}
 	d.setLastProject(project)
 	return nil
 }
+
+// AccessDeniedError is a registration the server refused (403) for the
+// project the folder resolved to: the person needs access to Project, or
+// to link the folder to another project.
+type AccessDeniedError struct {
+	Project *ResolvedProject
+	Err     error
+}
+
+func (e *AccessDeniedError) Error() string { return e.Err.Error() }
+func (e *AccessDeniedError) Unwrap() error { return e.Err }
 
 // AttachToProject binds this folder to projectID (the person picked it):
 // it registers the workspace against that project, which the server keeps

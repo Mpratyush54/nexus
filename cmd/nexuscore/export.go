@@ -40,12 +40,16 @@ type coreState struct {
 	captureOthers       map[string]*daemon.Runtime
 	captureWorkErrors   map[string]string
 	captureWorkProjects map[string]string
-	captureConfig       *embeddedCaptureConfig
-	capturePaused       bool
-	captureStarting     bool
-	captureGeneration   uint64
-	captureError        string
-	captureProjectID    string
+	// Per folder: the project it is linked to (names for the UI) and, when
+	// the server refused registration, why (workspace_details needs_access).
+	captureWorkLabels map[string]workspaceProjectLabel
+	captureWorkAccess map[string]workspaceAccessProblem
+	captureConfig     *embeddedCaptureConfig
+	capturePaused     bool
+	captureStarting   bool
+	captureGeneration uint64
+	captureError      string
+	captureProjectID  string
 }
 
 var nxState = coreState{}
@@ -141,6 +145,8 @@ func nx_init(configJSON *C.char) (rc C.int) {
 	nxState.captureOthers = make(map[string]*daemon.Runtime)
 	nxState.captureWorkErrors = make(map[string]string)
 	nxState.captureWorkProjects = make(map[string]string)
+	nxState.captureWorkLabels = make(map[string]workspaceProjectLabel)
+	nxState.captureWorkAccess = make(map[string]workspaceAccessProblem)
 	nxState.captureGeneration++
 	if len(roots) == 0 {
 		nxState.captureConfig = nil
@@ -316,29 +322,113 @@ func runAdditionalCapture(ctx context.Context, cfg embeddedCaptureConfig, root s
 	runCaptureRuntime(ctx, cfg, root, d, runtime)
 }
 
+// accessRetryDelay backs off retries while the server refuses this folder's
+// project (403): 1, 2, 4, 8 then every 15 minutes. Access granted later is
+// picked up by the next retry; workspaces.attach restarts at once.
+func accessRetryDelay(denied int) time.Duration {
+	d := time.Minute
+	for i := 1; i < denied && d < 15*time.Minute; i++ {
+		d *= 2
+	}
+	if d > 15*time.Minute {
+		d = 15 * time.Minute
+	}
+	return d
+}
+
 func runCaptureRuntime(ctx context.Context, cfg embeddedCaptureConfig, root string, d *daemon.Daemon, runtime *daemon.Runtime) {
 	if d.ServerURL != "" && d.ServerToken != "" {
+		denied := 0
 		for ctx.Err() == nil {
-			if err := d.Register(ctx, d.ServerURL); err != nil {
-				setCaptureConnection(cfg.generation, root, "Registration failed: "+err.Error(), "")
-			} else if id, err := d.ResolveProjectIDForRoot(ctx); err != nil {
-				setCaptureConnection(cfg.generation, root, "Project resolution failed: "+err.Error(), "")
-			} else {
-				runtime.SetServerProjectID(id)
-				setCaptureConnection(cfg.generation, root, "", id)
+			wait := 30 * time.Second
+			err := d.Register(ctx, d.ServerURL)
+			if err == nil {
+				p := d.LastProject()
+				runtime.SetServerProjectID(p.ID)
+				setCaptureAccess(cfg.generation, root, nil)
+				setCaptureLabel(cfg.generation, root, workspaceProjectLabel{ID: p.ID, Name: p.Name(), OrgName: p.OrgName})
+				setCaptureConnection(cfg.generation, root, "", p.ID)
 				diagnostics.Go("heartbeat", func() { d.StartHeartbeat(ctx, d.ServerURL, daemon.HeartbeatInterval) })
 				break
+			}
+			if daemon.IsAccessDenied(err) {
+				// Not a transient failure: retrying every 30s forever only
+				// hammered the server. Say whose project it is and back off.
+				denied++
+				problem := workspaceAccessProblem{Reason: "not_project_member"}
+				var ad *daemon.AccessDeniedError
+				if errors.As(err, &ad) && ad.Project != nil {
+					problem.ProjectID, problem.ProjectName = ad.Project.ID, ad.Project.Name()
+				}
+				problem.Message = accessMessage(problem.ProjectName)
+				setCaptureAccess(cfg.generation, root, &problem)
+				setCaptureConnection(cfg.generation, root, problem.Message, "")
+				wait = accessRetryDelay(denied)
+			} else {
+				denied = 0
+				setCaptureAccess(cfg.generation, root, nil)
+				setCaptureConnection(cfg.generation, root, "Registration failed: "+err.Error(), "")
 			}
 			select {
 			case <-ctx.Done():
 				return
-			case <-time.After(30 * time.Second):
+			case <-time.After(wait):
 			}
 		}
 	}
 	if ctx.Err() == nil {
 		runtime.Start(ctx)
 	}
+}
+
+// workspaceProjectLabel names the project a monitored folder is linked to.
+type workspaceProjectLabel struct {
+	ID      string
+	Name    string
+	OrgName string
+}
+
+// workspaceAccessProblem is a folder whose project the person cannot use.
+type workspaceAccessProblem struct {
+	ProjectID   string
+	ProjectName string
+	Reason      string
+	Message     string
+}
+
+func accessMessage(projectName string) string {
+	if strings.TrimSpace(projectName) == "" {
+		return "You don't have access to this folder's project. Ask its owner to add you, or link the folder to another project."
+	}
+	return "You don't have access to " + projectName + ". Ask its owner to add you, or link the folder to another project."
+}
+
+func setCaptureLabel(generation uint64, root string, label workspaceProjectLabel) {
+	nxState.mu.Lock()
+	defer nxState.mu.Unlock()
+	if nxState.captureConfig == nil || nxState.captureConfig.generation != generation {
+		return
+	}
+	if nxState.captureWorkLabels == nil {
+		nxState.captureWorkLabels = make(map[string]workspaceProjectLabel)
+	}
+	nxState.captureWorkLabels[root] = label
+}
+
+func setCaptureAccess(generation uint64, root string, problem *workspaceAccessProblem) {
+	nxState.mu.Lock()
+	defer nxState.mu.Unlock()
+	if nxState.captureConfig == nil || nxState.captureConfig.generation != generation {
+		return
+	}
+	if nxState.captureWorkAccess == nil {
+		nxState.captureWorkAccess = make(map[string]workspaceAccessProblem)
+	}
+	if problem == nil {
+		delete(nxState.captureWorkAccess, root)
+		return
+	}
+	nxState.captureWorkAccess[root] = *problem
 }
 
 func setCaptureConnection(generation uint64, root, problem, projectID string) {
@@ -449,6 +539,14 @@ func (embeddedCaptureController) Status() any {
 	for root, id := range nxState.captureWorkProjects {
 		projects[root] = id
 	}
+	labels := make(map[string]workspaceProjectLabel, len(nxState.captureWorkLabels))
+	for root, label := range nxState.captureWorkLabels {
+		labels[root] = label
+	}
+	access := make(map[string]workspaceAccessProblem, len(nxState.captureWorkAccess))
+	for root, problem := range nxState.captureWorkAccess {
+		access[root] = problem
+	}
 	nxState.mu.Unlock()
 	saved, _ := config.LoadFile()
 	status["consent_required"] = saved.CaptureConsentVersion < 1
@@ -469,9 +567,16 @@ func (embeddedCaptureController) Status() any {
 	discoveredRows := make([]map[string]any, 0, len(discovered))
 	for _, project := range discovered {
 		key := strings.ToLower(filepath.Clean(project.Path))
+		// Agents ran here but the person never approved monitoring it:
+		// shown as pending approval, never captured silently.
+		state := "pending_approval"
+		if approvedSet[key] {
+			state = "approved"
+		}
 		discoveredRows = append(discoveredRows, map[string]any{
 			"path": project.Path, "name": project.Name, "sessions": project.Sessions,
 			"agents": project.Agents, "last_active": project.LastActive, "approved": approvedSet[key],
+			"state": state,
 		})
 		if len(suggestions) < 40 {
 			suggestions = append(suggestions, project.Path)
@@ -495,6 +600,19 @@ func (embeddedCaptureController) Status() any {
 				row["state"] = "needs attention"
 			}
 			row["last_scan_at"], row["matched_files"], row["agent_files"] = stats.LastScanAt, stats.LastScanFiles, stats.AgentFiles
+		}
+		if label, ok := labels[root]; ok {
+			if label.ID != "" {
+				row["project_id"] = label.ID
+			}
+			row["project_name"], row["org_name"] = label.Name, label.OrgName
+		}
+		if problem, ok := access[root]; ok {
+			row["state"], row["error"] = "needs_access", problem.Message
+			row["access"] = map[string]any{
+				"project_id": problem.ProjectID, "project_name": problem.ProjectName,
+				"reason": problem.Reason, "message": problem.Message,
+			}
 		}
 		if status["paused"] == true {
 			row["state"] = "paused"
@@ -571,6 +689,8 @@ func (embeddedCaptureController) ConfigureWorkspaces(request []string) (any, err
 	nxState.captureOthers = make(map[string]*daemon.Runtime)
 	nxState.captureWorkErrors = make(map[string]string)
 	nxState.captureWorkProjects = make(map[string]string)
+	nxState.captureWorkLabels = make(map[string]workspaceProjectLabel)
+	nxState.captureWorkAccess = make(map[string]workspaceAccessProblem)
 	nxState.captureStarting, nxState.capturePaused = false, false
 	nxState.captureError, nxState.captureProjectID = "", ""
 	if len(roots) > 0 {
