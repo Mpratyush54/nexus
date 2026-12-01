@@ -42,26 +42,28 @@
 		respond "ok" 200
 	}
 
-	reverse_proxy server:8080 {
-		# Keep retrying the dial while the API restarts (deploys). Only
-		# requests that never reached the API are retried, so writes are
-		# never duplicated.
-		lb_try_duration 30s
-		lb_try_interval 250ms
+	handle {
+		reverse_proxy server:8080 {
+			# Keep retrying the dial while the API restarts (deploys). Only
+			# requests that never reached the API are retried, so writes are
+			# never duplicated.
+			lb_try_duration 30s
+			lb_try_interval 250ms
 
-		# The API decides public URLs from Host / X-Forwarded-Proto; do not
-		# invent an X-Forwarded-Host it would prefer.
-		header_up -X-Forwarded-Host
+			# The API decides public URLs from Host / X-Forwarded-Proto; do not
+			# invent an X-Forwarded-Host it would prefer.
+			header_up -X-Forwarded-Host
 
-		# Stream responses (SSE, long MCP answers) as they are written.
-		flush_interval -1
+			# Stream responses (SSE, long MCP answers) as they are written.
+			flush_interval -1
 
-		transport http {
-			dial_timeout 2s
-			# Shorter than the API's IdleTimeout (16m): the proxy closes
-			# idle upstream connections first, never the other way round.
-			keepalive 5m
-			# No response_header_timeout: MCP tool calls may run long.
+			transport http {
+				dial_timeout 2s
+				# Shorter than the API's IdleTimeout (16m): the proxy closes
+				# idle upstream connections first, never the other way round.
+				keepalive 5m
+				# No response_header_timeout: MCP tool calls may run long.
+			}
 		}
 	}
 }
