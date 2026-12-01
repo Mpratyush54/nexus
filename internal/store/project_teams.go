@@ -196,7 +196,12 @@ func (s *MemStore) ResolveProjectForUser(ctx context.Context, in ProjectResolveI
 			}
 		}
 		if best != nil {
-			return cloneProject(s.projects[best.ProjectID]), nil
+			bound := s.projects[best.ProjectID]
+			// See PostgresStore: a linked project without git identity adopts the folder's.
+			if bound.CanonicalURL == "" && bound.RootCommit == "" {
+				bound.CanonicalURL, bound.RootCommit = storedURL, rootCommit
+			}
+			return cloneProject(bound), nil
 		}
 	}
 	match := func(pred func(*Project) bool) *Project {
@@ -662,6 +667,21 @@ func (s *PostgresStore) ResolveProjectForUser(ctx context.Context, in ProjectRes
 			ORDER BY w.last_seen DESC NULLS LAST
 			LIMIT 1`, uid, machine, path, NormalizeWorkspacePath(path)))
 		if err == nil {
+			// A project made by name and then linked to this folder has no git
+			// identity yet: it takes the folder's, so teammates' checkouts of
+			// the same repository resolve to it instead of to new projects.
+			if p.CanonicalURL == "" && p.RootCommit == "" && (storedURL != "" || rootCommit != "") {
+				adopted, aerr := scanProject(tx.QueryRow(ctx, `
+					UPDATE projects p
+					   SET canonical_url = COALESCE(p.canonical_url, NULLIF($2, '')),
+					       root_commit = COALESCE(p.root_commit, NULLIF($3, ''))
+					 WHERE p.id = $1
+					RETURNING `+prefixedProjectColumns, p.ID, storedURL, rootCommit))
+				if aerr != nil {
+					return nil, fmt.Errorf("store: resolve binding adopt: %w", aerr)
+				}
+				p = adopted
+			}
 			return p, tx.Commit(ctx)
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {

@@ -73,9 +73,12 @@ type CaptureWorkspaceController interface {
 }
 
 // CaptureWorkspaceAttacher binds a monitored folder to a chosen project
-// (workspaces.attach) and returns that folder's workspace detail row.
+// (workspaces.attach) and returns that folder's workspace detail row. With
+// add, a folder that isn't monitored yet is linked first and then added to
+// the monitored list (the caller collected the person's consent), so capture
+// never resolves it to a throwaway project of its own.
 type CaptureWorkspaceAttacher interface {
-	AttachWorkspace(ctx context.Context, path, projectID string) (any, error)
+	AttachWorkspace(ctx context.Context, path, projectID string, add bool) (any, error)
 }
 
 // Deps are the local subsystems nx_call can touch.
@@ -706,7 +709,11 @@ func Call(ctx context.Context, method string, args json.RawMessage, deps Deps) (
 		if projectID == "" {
 			return nil, errors.New("project id is required")
 		}
-		return attacher.AttachWorkspace(ctx, path, projectID)
+		add := argBool(args, "add")
+		if add && !argBool(args, "confirm") {
+			return nil, errors.New("review and confirm the monitoring scope first")
+		}
+		return attacher.AttachWorkspace(ctx, path, projectID, add)
 	case "capture.walk":
 		return captureWalk(deps, args)
 	case "capture.restore":

@@ -34,7 +34,10 @@ var attachToProject = func(ctx context.Context, root, serverURL, token, userID, 
 
 // AttachWorkspace links a monitored folder to projectID, restarts capture so
 // the folder uploads there, and returns the folder's workspace detail row.
-func (embeddedCaptureController) AttachWorkspace(ctx context.Context, path, projectID string) (any, error) {
+// With add, a folder that isn't monitored yet is linked first and then added
+// to the monitored list: capture's first registration then finds the sticky
+// binding instead of resolving the folder to a new project of its own.
+func (embeddedCaptureController) AttachWorkspace(ctx context.Context, path, projectID string, add bool) (any, error) {
 	saved, err := config.LoadFile()
 	if err != nil {
 		return nil, err
@@ -46,8 +49,17 @@ func (embeddedCaptureController) AttachWorkspace(ctx context.Context, path, proj
 			break
 		}
 	}
+	workspaces := saved.CaptureWorkspaces
 	if root == "" {
-		return nil, fmt.Errorf("Nexus isn't monitoring %s yet. Add the folder first, then link it to a project", path)
+		if !add {
+			return nil, fmt.Errorf("Nexus isn't monitoring %s yet. Add the folder first, then link it to a project", path)
+		}
+		roots, err := validateCaptureRoots([]string{path}, true)
+		if err != nil {
+			return nil, err
+		}
+		root = roots[0]
+		workspaces = append(append([]string{}, saved.CaptureWorkspaces...), root)
 	}
 	nxState.mu.Lock()
 	var serverURL, token, userID string
@@ -82,7 +94,7 @@ func (embeddedCaptureController) AttachWorkspace(ctx context.Context, path, proj
 	}
 	// Restart capture: the folder's runtime re-registers and now resolves
 	// to the attached project (sticky binding). Pause state is kept.
-	if _, err := (embeddedCaptureController{}).ConfigureWorkspaces(saved.CaptureWorkspaces); err != nil {
+	if _, err := (embeddedCaptureController{}).ConfigureWorkspaces(workspaces); err != nil {
 		return nil, err
 	}
 	if paused {

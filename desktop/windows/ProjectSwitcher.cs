@@ -65,6 +65,8 @@ internal sealed class ProjectSwitcher : UserControl
     private readonly Func<string> _filter;
     private readonly Action<string> _select;
     private readonly Func<string, int> _chatCount;
+    private readonly Action? _newProject;
+    private readonly Action? _manageProjects;
     private readonly Button _button = new();
     private readonly TextBlock _name = new() { FontSize = 13.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly TextBlock _hint = new() { FontSize = 11, Opacity = 0.55, TextTrimming = TextTrimming.CharacterEllipsis };
@@ -78,9 +80,13 @@ internal sealed class ProjectSwitcher : UserControl
     /// <param name="filter">The current choice: a project id, or "" for all projects.</param>
     /// <param name="select">Applies a choice ("" = all projects).</param>
     /// <param name="chatCount">Chats loaded in the sidebar for a project ("" = all).</param>
-    public ProjectSwitcher(Func<IReadOnlyList<(string Id, string Name)>> projects, Func<string> filter, Action<string> select, Func<string, int> chatCount)
+    /// <param name="newProject">Opens New project (Settings › Projects).</param>
+    /// <param name="manageProjects">Opens Settings › Projects.</param>
+    public ProjectSwitcher(Func<IReadOnlyList<(string Id, string Name)>> projects, Func<string> filter, Action<string> select, Func<string, int> chatCount,
+        Action? newProject = null, Action? manageProjects = null)
     {
         _projects = projects; _filter = filter; _select = select; _chatCount = chatCount;
+        _newProject = newProject; _manageProjects = manageProjects;
         var grid = new Grid { ColumnSpacing = 9 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -107,6 +113,14 @@ internal sealed class ProjectSwitcher : UserControl
         var panel = new StackPanel { Spacing = 8, Width = 300 };
         panel.Children.Add(_search);
         panel.Children.Add(new ScrollViewer { Content = _list, MaxHeight = 420, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        if (_newProject is not null || _manageProjects is not null)
+        {
+            var footer = new StackPanel { Spacing = 1, Padding = new Thickness(0, 6, 0, 0), BorderThickness = new Thickness(0, 1, 0, 0) };
+            footer.BorderBrush = ThemeService.Brush("NexusHairlineBrush", Windows.UI.Color.FromArgb(20, 255, 255, 255));
+            if (_newProject is not null) footer.Children.Add(FooterRow("", "New project…", _newProject));
+            if (_manageProjects is not null) footer.Children.Add(FooterRow("", "Manage projects…", _manageProjects));
+            panel.Children.Add(footer);
+        }
         _flyout.Content = panel;
         AutomationProperties.SetName(_search, "Find a project");
         _search.TextChanged += (_, _) => RenderList();
@@ -184,9 +198,21 @@ internal sealed class ProjectSwitcher : UserControl
             foreach (var id in recent) _list.Children.Add(Row(id, NameOf(id), Counts(id), filter == id));
             _list.Children.Add(Section("All projects"));
         }
-        foreach (var (id, name) in projects.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase))
-            if (Matches(name) && (query.Length > 0 || !recent.Contains(id))) _list.Children.Add(Row(id, name, Counts(id), filter == id));
-        if (!_list.Children.OfType<Button>().Any()) _list.Children.Add(new TextBlock { Text = "No project matches.", Opacity = 0.6, Margin = new Thickness(8, 4, 8, 4) });
+        // Personal first, then each organization (Settings › Projects groups the same way).
+        var rest = projects.Where(p => Matches(p.Name) && (query.Length > 0 || !recent.Contains(p.Id)))
+            .GroupBy(p => ShellProjects.OrgOf(p.Id))
+            .OrderBy(g => g.Key.Length == 0 ? 0 : 1).ThenBy(g => g.Key, StringComparer.OrdinalIgnoreCase).ToList();
+        var titled = rest.Any(g => g.Key.Length > 0);
+        if (titled && recent.Count > 0 && query.Length == 0 && _list.Children.Count > 0 && _list.Children[^1] is TextBlock) _list.Children.RemoveAt(_list.Children.Count - 1);
+        foreach (var group in rest)
+        {
+            if (titled) _list.Children.Add(Section(group.Key.Length == 0 ? "Personal" : group.Key));
+            foreach (var (id, name) in group.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase))
+                _list.Children.Add(Row(id, name, Counts(id), filter == id));
+        }
+        if (!_list.Children.OfType<Button>().Any(b => b.Tag is string { Length: > 0 }) && projects.Count == 0 && query.Length == 0)
+            _list.Children.Add(new TextBlock { Text = "No projects yet. Create one, or link a folder in Settings.", Opacity = 0.6, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(8, 4, 8, 4) });
+        else if (!_list.Children.OfType<Button>().Any()) _list.Children.Add(new TextBlock { Text = "No project matches.", Opacity = 0.6, Margin = new Thickness(8, 4, 8, 4) });
     }
 
     private string Counts(string id)
@@ -231,7 +257,24 @@ internal sealed class ProjectSwitcher : UserControl
         return row;
     }
 
-    private void Choose(string id)
+    private Button FooterRow(string glyph, string label, Action action)
+    {
+        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+        content.Children.Add(new FontIcon { Glyph = glyph, FontSize = 12, Opacity = 0.8, VerticalAlignment = VerticalAlignment.Center });
+        content.Children.Add(new TextBlock { Text = label, FontSize = 13, VerticalAlignment = VerticalAlignment.Center });
+        var row = new Button
+        {
+            Content = content, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left,
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0),
+            Padding = new Thickness(8, 7, 8, 7), CornerRadius = new CornerRadius(6)
+        };
+        AutomationProperties.SetName(row, label.TrimEnd('…'));
+        row.Click += (_, _) => { _flyout.Hide(); action(); };
+        return row;
+    }
+
+    /// Applies a choice as clicking its row does ("" = all projects).
+    public void Choose(string id)
     {
         _flyout.Hide();
         var state = State;

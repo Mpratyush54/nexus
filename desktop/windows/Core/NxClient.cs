@@ -54,13 +54,13 @@ public sealed class NxClient
     /// <summary>Raw call without error mapping or reachability tracking (the reachability probe itself).</summary>
     internal static (bool Ok, JsonElement? Result) CallDirect(string method, string json)
     {
-        var (ok, _, result) = Invoke(method, json);
+        var (ok, _, result, _, _) = Invoke(method, json);
         return (ok, result);
     }
 
     private static NxResponse Call(string method, string json)
     {
-        var (ok, raw, result) = Invoke(method, json);
+        var (ok, raw, result, code, status) = Invoke(method, json);
         if (ok)
         {
             if (Connectivity.IsServerMethod(method)) Connectivity.NoteReachable();
@@ -89,22 +89,22 @@ public sealed class NxClient
             AppDiagnostics.NoteCallFailure(method, reference.Length > 0 ? $"{raw} [ref {reference}]" : raw);
             shown = message.Length > 0 ? message : "Something went wrong.";
         }
-        return new NxResponse(false, shown, result, raw);
+        return new NxResponse(false, shown, result, raw, code, status);
     }
 
-    private static (bool Ok, string? Error, JsonElement? Result) Invoke(string method, string json)
+    private static (bool Ok, string? Error, JsonElement? Result, string Code, int Status) Invoke(string method, string json)
     {
         var ptr = NxNative.nx_call(method, json);
         try
         {
-            if (ptr == 0) return (false, "empty core response", null);
+            if (ptr == 0) return (false, "empty core response", null, "", 0);
             var text = System.Runtime.InteropServices.Marshal.PtrToStringUTF8(ptr) ?? "";
             JsonDocument doc;
             try { doc = JsonDocument.Parse(text); }
             catch (JsonException ex)
             {
                 Diagnostics.DiagLog.Error("nx", $"{method}: unreadable core response", ex);
-                return (false, "unreadable core response", null);
+                return (false, "unreadable core response", null, "", 0);
             }
             using (doc)
             {
@@ -112,7 +112,11 @@ public sealed class NxClient
                 var ok = root.TryGetProperty("ok", out var okEl) && okEl.ValueKind == JsonValueKind.True;
                 string? error = root.TryGetProperty("error", out var err) && err.ValueKind == JsonValueKind.String ? err.GetString() : null;
                 JsonElement? result = root.TryGetProperty("result", out var value) ? value.Clone() : null;
-                return (ok, error, result);
+                // Cloud errors carry the HTTP status and, on the teams &
+                // projects routes, a stable reason (docs/teams-projects-api.md).
+                var code = root.TryGetProperty("error_code", out var reason) && reason.ValueKind == JsonValueKind.String ? reason.GetString() ?? "" : "";
+                var status = root.TryGetProperty("status", out var st) && st.ValueKind == JsonValueKind.Number && st.TryGetInt32(out var n) ? n : 0;
+                return (ok, error, result, code, status);
             }
         }
         finally
@@ -129,5 +133,7 @@ public sealed class NxClient
 /// One nx_call answer. <see cref="Error"/> is safe to show (a plain sentence,
 /// with a reference id when it stands for an engine error);
 /// <see cref="RawError"/> is the engine's text, for logic only.
+/// <see cref="ErrorCode"/> is the server's stable reason ("invite_expired",
+/// …) and <see cref="Status"/> its HTTP status, when the cloud said so.
 /// </summary>
-public sealed record NxResponse(bool Ok, string? Error, JsonElement? Result, string? RawError = null);
+public sealed record NxResponse(bool Ok, string? Error, JsonElement? Result, string? RawError = null, string ErrorCode = "", int Status = 0);
