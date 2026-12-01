@@ -2,6 +2,8 @@ export type ApiErrorBody = {
   error: {
     code: number
     message: string
+    /** Stable machine reason on the teams & projects routes, e.g. "invite_expired". */
+    reason?: string
     /** Same as the X-Request-ID header; matches the server log line. */
     request_id?: string
   }
@@ -12,13 +14,16 @@ export class ApiError extends Error {
   code: number
   /** The server's request ID ("ref ABC123"), when the API returned one. */
   requestId?: string
+  /** error.reason from the server, when it sent one ("invite_email_mismatch", …). */
+  reason?: string
 
-  constructor(status: number, message: string, code?: number, requestId?: string) {
+  constructor(status: number, message: string, code?: number, requestId?: string, reason?: string) {
     super(message)
     this.name = 'ApiError'
     this.status = status
     this.code = code ?? status
     this.requestId = requestId || undefined
+    this.reason = reason || undefined
   }
 }
 
@@ -117,6 +122,19 @@ export type Project = {
   org_id?: string
   created_by?: string
   created_at?: string
+  /** The organization's name; absent for personal projects. */
+  org_name?: string
+  /** Your effective role: OWNER, ADMIN, EDITOR, VIEWER or a custom role. */
+  my_role?: string
+  /** Everyone who can open it: creator, members and the organization's people. */
+  member_count?: number
+  /** Your own folders linked to this project, one per machine. */
+  workspaces?: ProjectWorkspace[]
+}
+
+export type ProjectWorkspace = {
+  machine_id: string
+  path: string
 }
 
 export type Organization = {
@@ -131,6 +149,8 @@ export type OrganizationMember = {
   org_id: string
   user_id: string
   role: 'ADMIN' | 'MEMBER' | string
+  /** Display name (GET /orgs/{id} only). */
+  name?: string
   granted_by?: string
   created_at?: string
 }

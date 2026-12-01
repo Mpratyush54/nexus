@@ -44,7 +44,7 @@ export const NAV_SECTIONS: NavSection[] = [
       { to: '/app/memory', label: 'Memory', icon: Layers, match: ['/app/branches'] },
       { to: '/app/activity', label: 'Activity', icon: Activity, match: ['/app/agents'] },
       { to: STEER_ROUTE, label: 'Phone & devices', icon: Smartphone, match: ['/app/sessions', '/app/teleport'] },
-      { to: '/app/team', label: 'Team', icon: Users, match: ['/app/org'] },
+      { to: '/app/team', label: 'Team', icon: Users, match: ['/app/org', '/app/projects'] },
     ],
   },
 ]

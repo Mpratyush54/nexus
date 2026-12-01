@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { teamApi } from '@/api/team'
+import { teamApi, type AddProjectMemberInput } from '@/api/team'
 import { queryKeys } from '@/lib/query-keys'
 import { useAuth } from '@/providers/AuthProvider'
 
@@ -58,13 +58,39 @@ export function useProjectPresence() {
   })
 }
 
-export function useGrantMember() {
+/** Add someone to the active project by email; people without an account get an invite. */
+export function useAddMember() {
   const { projectId } = useAuth()
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (userId: string) => teamApi.grantMember(projectId!, userId),
+    mutationFn: (input: AddProjectMemberInput) => teamApi.addMember(projectId!, input),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: queryKeys.team.members(projectId ?? '') })
+      void qc.invalidateQueries({ queryKey: queryKeys.team.invites(projectId ?? '') })
+      void qc.invalidateQueries({ queryKey: queryKeys.project.list })
+      // usePeople's names for the newcomer.
+      void qc.invalidateQueries({ queryKey: ['share-recipients', projectId ?? ''] })
+    },
+  })
+}
+
+/** Pending and past invites for the active project (admins only). */
+export function useProjectInvites(enabled = true) {
+  const { projectId, isAuthenticated } = useAuth()
+  return useQuery({
+    queryKey: queryKeys.team.invites(projectId ?? ''),
+    enabled: isAuthenticated && Boolean(projectId) && enabled,
+    queryFn: async () => (await teamApi.listInvites(projectId!)).items ?? [],
+  })
+}
+
+export function useRevokeProjectInvite() {
+  const { projectId } = useAuth()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (inviteId: string) => teamApi.revokeInvite(projectId!, inviteId),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: queryKeys.team.invites(projectId ?? '') })
     },
   })
 }
@@ -88,6 +114,7 @@ export function useRevokeMember() {
     mutationFn: (userId: string) => teamApi.revokeMember(projectId!, userId),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: queryKeys.team.members(projectId ?? '') })
+      void qc.invalidateQueries({ queryKey: queryKeys.project.list })
     },
   })
 }

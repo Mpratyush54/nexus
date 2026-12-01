@@ -14,6 +14,7 @@ const TITLES: [RegExp, string][] = [
   [/^\/app\/activity\/?$/, 'Activity'],
   [/^\/app\/devices\/?$/, 'Phone & devices'],
   [/^\/app\/team\/?$/, 'Team'],
+  [/^\/app\/projects\/?$/, 'Projects'],
   [/^\/app\/org(\/[^/]+)?\/?$/, 'Organization'],
   [/^\/app\/connect\/?$/, 'Desktop app'],
   [/^\/app\/onboarding\/?$/, 'Set up Nexus'],

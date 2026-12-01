@@ -67,7 +67,7 @@ export async function apiRequest<T>(path: string, opts: RequestOpts = {}): Promi
       storage.clearSession()
     }
     rememberErrorRef(message, id)
-    throw new ApiError(res.status, message, err?.error?.code, id)
+    throw new ApiError(res.status, message, err?.error?.code, id, err?.error?.reason)
   }
 
   return data as T

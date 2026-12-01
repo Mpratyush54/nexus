@@ -39,9 +39,45 @@ export type ForkResult = {
   branches_copied: number
 }
 
+export type CreateProjectInput = {
+  display_name: string
+  /** Put it in this organization; omit for a personal project. */
+  org_id?: string
+}
+
+export type DeleteProjectResult = { deleted: boolean; project_id: string }
+
 export const projectsApi = {
   list() {
     return apiRequest<ListResponse<Project>>('/projects')
+  },
+
+  /** POST /projects: a new project you own, personal or in one of your organizations. */
+  create(input: CreateProjectInput) {
+    const body: CreateProjectInput = { display_name: input.display_name.trim() }
+    if (input.org_id) body.org_id = input.org_id
+    return apiRequest<Project>('/projects', { method: 'POST', body })
+  },
+
+  /** PATCH /projects/{id}: needs admin or owner. */
+  rename(projectId: string, displayName: string) {
+    return apiRequest<Project>(`/projects/${encodeURIComponent(projectId)}`, {
+      method: 'PATCH',
+      body: { display_name: displayName.trim() },
+    })
+  },
+
+  /** DELETE /projects/{id}: removes it, and everything in it, for everyone. */
+  remove(projectId: string) {
+    return apiRequest<DeleteProjectResult>(`/projects/${encodeURIComponent(projectId)}`, { method: 'DELETE' })
+  },
+
+  /** PUT /projects/{id}/org: move into an organization, or null to make it personal again. */
+  setOrg(projectId: string, orgId: string | null) {
+    return apiRequest<Project>(`/projects/${encodeURIComponent(projectId)}/org`, {
+      method: 'PUT',
+      body: { org_id: orgId || null },
+    })
   },
 
   resolve(input: ResolveProjectInput) {
