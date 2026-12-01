@@ -55,6 +55,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -63,6 +65,7 @@ import (
 	"syscall"
 	"time"
 
+	"central-memory/internal/buildinfo"
 	memctx "central-memory/internal/context"
 	"central-memory/internal/desktopbridge"
 	"central-memory/internal/extract"
@@ -311,6 +314,16 @@ func buildMux(srv *server.Server, cfg serverConfig) http.Handler {
 			}
 		}
 		ok, reason := readyStatus(cfg, dirOK)
+		// Live checks: not draining, database answers (cheap SELECT 1 via
+		// pool ping, 2s cap). /healthz stays dependency-free for liveness.
+		dbState := "not checked"
+		if ok {
+			state, err := readinessCheck(r.Context(), readyDB)
+			dbState = state
+			if err != nil {
+				ok, reason = false, state
+			}
+		}
 		status := http.StatusOK
 		if !ok {
 			status = http.StatusServiceUnavailable
@@ -318,11 +331,12 @@ func buildMux(srv *server.Server, cfg serverConfig) http.Handler {
 		writeJSON(w, status, map[string]any{
 			"ok":                ok,
 			"reason":            reason,
+			"database":          dbState,
 			"database_source":   cfg.databaseSource,
 			"sslmode":           cfg.sslMode,
 			"migrations_dir":    cfg.migrationsDir,
 			"migrations_dir_ok": dirOK,
-			"store":             "stub (fail-closed data routes pending adapter)",
+			"store":             storeKind(readyDB),
 		})
 	})
 	mux.Handle("/", srv.Handler())
@@ -351,6 +365,10 @@ func main() {
 func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	// Structured JSON logs on stderr (LOG_LEVEL, LOG_FORMAT; see
+	// docs/reliability.md). slog.SetDefault also routes log.Printf here.
+	logger := server.NewLogger(os.Stderr, os.Getenv)
+	slog.SetDefault(logger)
 
 	cfg := resolveConfig()
 	if cfg.jwtSource == "dev-default" && !cfg.localDev && os.Getenv("ALLOW_DEV_JWT") != "1" {
@@ -371,6 +389,10 @@ func run() error {
 	}
 
 	srv := newServer(cfg.jwtSecret)
+	srv.Logger = logger
+	// Legacy log.Printf call sites (s.Log and the log package) flow through
+	// the same JSON handler so production logs are one format.
+	srv.Log = slog.NewLogLogger(logger.Handler(), slog.LevelInfo)
 	srv.EmbedProvider = memctx.ProviderFromEnv()
 	srv.Embedder = srv.EmbedProvider.Embedder()
 	log.Printf("server: embeddings model %s", srv.EmbedProvider.Model())
@@ -405,6 +427,7 @@ func run() error {
 			log.Print("server: migrations dir missing, skipping Go-runner migrations (migrate.sh path)")
 		}
 		srv.Store = pg
+		readyDB = pg
 		// NewServer ran with the stub store, so wire the durable desktop
 		// execution queue (/v1/desktop/*) to the same database here.
 		srv.Desktop = desktopbridge.NewPostgres(pg.DB())
@@ -430,28 +453,46 @@ func run() error {
 	stopDiag := server.StartDiagnosticsRetention(ctx, srv.Store, 0)
 	defer stopDiag()
 	httpSrv := newHTTPServer(":"+cfg.port, buildMux(srv, cfg))
-	go func() {
-		<-ctx.Done()
-		shCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		_ = httpSrv.Shutdown(shCtx)
-	}()
-	log.Printf("server: listening on :%s (healthz open; readyz gated; data routes fail closed pending store adapter)", cfg.port)
-	if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	ln, err := net.Listen("tcp", httpSrv.Addr)
+	if err != nil {
+		return fmt.Errorf("listen: %w", err)
+	}
+	logger.Info("listening", "addr", httpSrv.Addr, "commit", buildinfo.Commit, "version", buildinfo.Version)
+	if err := serveGracefully(ctx, httpSrv, ln, shutdownConfigFromEnv(), logger); err != nil {
 		return fmt.Errorf("serve: %w", err)
 	}
 	return nil
 }
 
-// newHTTPServer sets the listener's limits. ReadTimeout and IdleTimeout
-// bound a whole request and an idle keep-alive connection: slow or stalled
-// bodies otherwise hold their buffers (and a connection) indefinitely.
+// readyDB is the database /readyz pings (nil without a DSN).
+var readyDB dbPinger
+
+func storeKind(db dbPinger) string {
+	if db == nil {
+		return "stub (fail-closed data routes pending adapter)"
+	}
+	return "postgres"
+}
+
+// newHTTPServer sets the listener's limits.
+//
+//   - ReadHeaderTimeout bounds slowloris-style header trickles.
+//   - ReadTimeout bounds reading one whole request (bodies up to a few MB).
+//   - WriteTimeout is deliberately 0: it would cut long MCP tool calls,
+//     /ws and streamed answers mid-response. Handlers bound their own work.
+//   - IdleTimeout is longer than every hop in front of us keeps an idle
+//     keep-alive connection open (Caddy 5m upstream keepalive; Cloudflare
+//     reuses origin connections for up to 900s): if the origin closes first,
+//     the proxy can send a request into a connection that is being closed
+//     and the client sees a sporadic 502.
 func newHTTPServer(addr string, h http.Handler) *http.Server {
 	return &http.Server{
 		Addr:              addr,
 		Handler:           h,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       2 * time.Minute,
-		IdleTimeout:       2 * time.Minute,
+		WriteTimeout:      0,
+		IdleTimeout:       16 * time.Minute,
+		MaxHeaderBytes:    64 << 10,
 	}
 }
