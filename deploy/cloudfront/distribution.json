@@ -1,0 +1,25 @@
+{
+  "CallerReference": "nexus-web-2026-12-11",
+  "Comment": "nexus.pratyushes.dev (S3 website, India edges). See docs/reliability.md",
+  "Enabled": true,
+  "Aliases": {"Quantity": 1, "Items": ["nexus.pratyushes.dev"]},
+  "PriceClass": "PriceClass_200",
+  "HttpVersion": "http2and3",
+  "IsIPV6Enabled": true,
+  "Origins": {"Quantity": 1, "Items": [{
+    "Id": "s3-website",
+    "DomainName": "nexus.pratyushes.dev.s3-website.ap-south-1.amazonaws.com",
+    "CustomOriginConfig": {"HTTPPort": 80, "HTTPSPort": 443, "OriginProtocolPolicy": "http-only",
+      "OriginSslProtocols": {"Quantity": 1, "Items": ["TLSv1.2"]}, "OriginReadTimeout": 30, "OriginKeepaliveTimeout": 5}
+  }]},
+  "DefaultCacheBehavior": {
+    "TargetOriginId": "s3-website",
+    "ViewerProtocolPolicy": "redirect-to-https",
+    "AllowedMethods": {"Quantity": 2, "Items": ["GET","HEAD"], "CachedMethods": {"Quantity": 2, "Items": ["GET","HEAD"]}},
+    "Compress": true,
+    "CachePolicyId": "658327ea-f89d-4fab-a63d-7e88639e58f6"
+  },
+  "CacheBehaviors": {"Quantity": 3, "Items": [{"PathPattern":"/download","TargetOriginId":"s3-website","ViewerProtocolPolicy":"redirect-to-https","AllowedMethods":{"Quantity":2,"Items":["GET","HEAD"],"CachedMethods":{"Quantity":2,"Items":["GET","HEAD"]}},"Compress":true,"CachePolicyId":"4135ea2d-6df8-44a3-9df3-4b5a84be39ad","FunctionAssociations":{"Quantity":1,"Items":[{"EventType":"viewer-request","FunctionARN":"arn:aws:cloudfront::833291393451:function/nexus-web-redirects"}]}}, {"PathPattern":"/install","TargetOriginId":"s3-website","ViewerProtocolPolicy":"redirect-to-https","AllowedMethods":{"Quantity":2,"Items":["GET","HEAD"],"CachedMethods":{"Quantity":2,"Items":["GET","HEAD"]}},"Compress":true,"CachePolicyId":"4135ea2d-6df8-44a3-9df3-4b5a84be39ad","FunctionAssociations":{"Quantity":1,"Items":[{"EventType":"viewer-request","FunctionARN":"arn:aws:cloudfront::833291393451:function/nexus-web-redirects"}]}}, {"PathPattern":"/install.ps1","TargetOriginId":"s3-website","ViewerProtocolPolicy":"redirect-to-https","AllowedMethods":{"Quantity":2,"Items":["GET","HEAD"],"CachedMethods":{"Quantity":2,"Items":["GET","HEAD"]}},"Compress":true,"CachePolicyId":"4135ea2d-6df8-44a3-9df3-4b5a84be39ad","FunctionAssociations":{"Quantity":1,"Items":[{"EventType":"viewer-request","FunctionARN":"arn:aws:cloudfront::833291393451:function/nexus-web-redirects"}]}}]},
+  "ViewerCertificate": {"ACMCertificateArn": "arn:aws:acm:us-east-1:833291393451:certificate/d437da26-863b-48a7-8a0e-e313372fe7ae", "SSLSupportMethod": "sni-only", "MinimumProtocolVersion": "TLSv1.2_2021"},
+  "Restrictions": {"GeoRestriction": {"RestrictionType": "none", "Quantity": 0}}
+}

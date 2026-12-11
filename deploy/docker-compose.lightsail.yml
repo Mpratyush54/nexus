@@ -99,9 +99,16 @@ services:
     command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # Let's Encrypt account + certificates; kept across deploys so they
+      # are not re-issued (Let's Encrypt rate-limits re-issues).
+      - caddy_data:/data
     ports:
       - "80:80"
       - "8080:80"
+      # Direct HTTPS for api-nexus.pratyushes.dev (TCP: HTTP/1.1 + 2,
+      # UDP: HTTP/3). Lightsail firewall must allow 443.
+      - "443:443"
+      - "443:443/udp"
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/proxy-healthz >/dev/null || exit 1"]
       interval: 30s
@@ -112,4 +119,5 @@ services:
     logging: *logging
 
 volumes:
+  caddy_data:
   pgdata:
