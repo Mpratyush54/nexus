@@ -1,7 +1,7 @@
 # deploy/Caddyfile — the small front proxy on the Lightsail box.
 #
-# Clients -> :443 (this proxy, TLS for api-nexus.pratyushes.dev) -> server:8080
-# (the Go API). Port 80 still answers plain HTTP for Cloudflare (Flexible SSL)
+# Clients -> :443 (this proxy, TLS for api-nexus.pratyushes.dev and, until
+# CloudFront, nexus.pratyushes.dev) -> server:8080 (the Go API) / static files. Port 80 still answers plain HTTP for Cloudflare (Flexible SSL)
 # and the localhost health checks.
 #
 # Why direct TLS (2026-12): Cloudflare's free plan served Indian users
@@ -90,4 +90,39 @@
 # DNS switch (via Cloudflare) and after it.
 api-nexus.pratyushes.dev {
 	import api
+}
+
+# The website (portal + landing), served from this box's disk — interim until
+# the CloudFront distribution exists (deploy/cloudfront, docs/reliability.md).
+# CI copies each build to /opt/central-memory/web/releases/<sha> and points
+# web/current at it (deploy/deploy-web-lightsail.sh). Visitors never touch S3,
+# so they cost nothing there; transfer comes out of the box's 1 TB/month.
+nexus.pratyushes.dev {
+	# Formerly Cloudflare redirect rules.
+	redir /download https://github.com/Mpratyush54/nexus/releases/latest/download/Nexus-Setup.exe 302
+	redir /install https://github.com/Mpratyush54/nexus/releases/latest/download/install-windows.ps1 302
+	redir /install.ps1 https://github.com/Mpratyush54/nexus/releases/latest/download/install-windows.ps1 302
+
+	root * /srv/web/current
+	encode zstd gzip
+
+	# Same caching as the S3 upload (deploy/deploy-frontend.sh): hashed
+	# bundles forever, media a day, HTML shells / service worker a minute.
+	@hashed path /assets/*
+	header @hashed Cache-Control "public, max-age=31536000, immutable"
+	@media {
+		not path /assets/*
+		path *.mp4 *.webm *.png *.jpg *.jpeg *.webp *.avif *.svg *.ico *.woff2 *.vtt
+	}
+	header @media Cache-Control "public, max-age=86400"
+	@other {
+		not path /assets/*
+		not path *.mp4 *.webm *.png *.jpg *.jpeg *.webp *.avif *.svg *.ico *.woff2 *.vtt
+	}
+	header @other Cache-Control "public, max-age=60"
+
+	# /privacy -> privacy.html; client routes (/login, /app/...) -> the SPA
+	# shell, as the S3 error document did.
+	try_files {path} {path}.html /spa.html
+	file_server
 }

@@ -95,6 +95,20 @@ ensure_proxy() {
   return 1
 }
 
+# ensure_ip_limits applies deploy/ip-limits.sh (per-IP connection limits on
+# the public ports) and installs it to run at boot. A failure only warns: the
+# limits are protection, not a reason to fail a healthy deploy.
+ensure_ip_limits() {
+  local script="$STATE_DIR/ip-limits.sh"
+  [ -f "$script" ] || return 0
+  if ! sudo -n sh "$script"; then
+    echo "WARNING: could not apply per-IP limits ($script)" >&2
+    return 0
+  fi
+  printf '@reboot root sleep 30 && sh %s\n' "$script" \
+    | sudo -n tee /etc/cron.d/nexus-ip-limits >/dev/null || true
+}
+
 echo "Pulling $IMAGE ..."
 timeout 600 docker pull "$IMAGE"
 ecr_logout
@@ -144,6 +158,7 @@ if ! wait_healthy "$EXPECT_COMMIT"; then
   exit 1
 fi
 echo "Server healthy on $IMAGE"
+ensure_ip_limits
 ensure_proxy "$IMAGE"
 
 # Record what is running so manual compose commands know the image.

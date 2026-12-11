@@ -205,7 +205,8 @@ stays the DNS provider; other `pratyushes.dev` sites are unchanged):
 | Host | Served by | TLS |
 |---|---|---|
 | `api-nexus.pratyushes.dev` | Lightsail (Mumbai) directly, DNS-only `A` record to the static IP | Caddy, Let's Encrypt (HTTP-01), certs in the `caddy_data` volume |
-| `nexus.pratyushes.dev` | CloudFront (`PriceClass_200`, India edges) → S3 website bucket `nexus.pratyushes.dev` | ACM (us-east-1) |
+| `nexus.pratyushes.dev` (target) | CloudFront (`PriceClass_200`, India edges) → S3 website bucket `nexus.pratyushes.dev` | ACM (us-east-1) |
+| `nexus.pratyushes.dev` (**interim**, while AWS verifies the account for CloudFront — support case 179658622300352) | Lightsail directly: Caddy serves the build from `/opt/central-memory/web/current` (`deploy/deploy-web-lightsail.sh`, CI job "Deploy PWA to Lightsail"). Visitors never touch S3. | Caddy, Let's Encrypt |
 
 * Redirects that were Cloudflare rules (`/download`, `/install`,
   `/install.ps1`) are the CloudFront Function `nexus-web-redirects`
@@ -217,6 +218,14 @@ stays the DNS provider; other `pratyushes.dev` sites are unchanged):
 * Lost with Cloudflare: its DDoS shield and bot challenge. The API keeps its
   own rate limits; the front proxy trusts `X-Forwarded-For` only from
   Cloudflare's ranges, so clients cannot spoof their address.
+* **Per-IP limits** (`deploy/ip-limits.sh`, applied every deploy and at
+  boot): on ports 80/443, more than 200 open connections or 50 new
+  connections a second (bursts of 300) from one address are refused.
+  Cloudflare's ranges are exempt. Generous on purpose: Jio/Airtel put many
+  users behind one address. Check with `sudo iptables -L NEXUS-LIMIT -v -n`.
+* **Cost while the site is on the box:** transfer comes out of the
+  Lightsail plan's 1 TB/month (the whole site is ~19 MB); S3 is not read by
+  visitors.
 * **Rollback:** turn the Cloudflare proxy (orange cloud) back on for the
   record; port 80 still serves plain HTTP for Cloudflare's Flexible mode.
 

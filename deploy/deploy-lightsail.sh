@@ -55,7 +55,10 @@ else
 fi
 
 echo "==> Uploading compose file to $HOST..."
-timeout 60 "${SSH[@]}" "mkdir -p /opt/central-memory/deploy \
+# web/ is created here, as the SSH user, before the proxy mounts it (Docker
+# would otherwise create it root-owned and deploy-web-lightsail.sh could not
+# write to it).
+timeout 60 "${SSH[@]}" "mkdir -p /opt/central-memory/deploy /opt/central-memory/web/releases \
   && cat > /opt/central-memory/deploy/docker-compose.lightsail.yml.tmp \
   && mv /opt/central-memory/deploy/docker-compose.lightsail.yml.tmp /opt/central-memory/deploy/docker-compose.lightsail.yml" \
   < "$SCRIPT_DIR/docker-compose.lightsail.yml"
@@ -64,6 +67,11 @@ echo "==> Uploading Caddyfile (front proxy) to $HOST..."
 timeout 60 "${SSH[@]}" "cat > /opt/central-memory/deploy/Caddyfile.tmp \
   && mv /opt/central-memory/deploy/Caddyfile.tmp /opt/central-memory/deploy/Caddyfile" \
   < "$SCRIPT_DIR/Caddyfile"
+
+echo "==> Uploading per-IP limits (ip-limits.sh) to $HOST..."
+timeout 60 "${SSH[@]}" "cat > /opt/central-memory/deploy/ip-limits.sh.tmp \
+  && mv /opt/central-memory/deploy/ip-limits.sh.tmp /opt/central-memory/deploy/ip-limits.sh" \
+  < "$SCRIPT_DIR/ip-limits.sh"
 
 echo "==> Logging the box in to ECR ($REGISTRY)..."
 printf '%s\n' "$ECR_TOKEN" \
