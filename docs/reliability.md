@@ -188,11 +188,42 @@ the server side is the `mcp_request` record (match by time and `client`).
    (`slow`, large `bytes`) before raising limits.
 9. **Rollback:** see `deploy/README.md` (`nexus-server:rollback`).
 
+## Edge: no Cloudflare proxy for Nexus (2026-12)
+
+Users in India (Airtel AS45609, Jio) reported the portal and the login page
+not loading for minutes (for example 2026-12-11 15:45-16:40 IST). AWS was
+healthy the whole time: the API logged **no** requests in that window and no
+errors, origin answered in ~80 ms. The cause was the path to Cloudflare:
+Cloudflare's free plan served those networks from **Paris (CDG)** instead of
+Chennai/Mumbai — ~300 ms round trips, up to 20 % packet loss, 0.7-5 s TLS
+handshakes, `499` (client gave up) and `520` at Cloudflare. The same PC
+reached `www.cloudflare.com` via Chennai in 35 ms.
+
+Nexus therefore no longer goes through the Cloudflare proxy (Cloudflare
+stays the DNS provider; other `pratyushes.dev` sites are unchanged):
+
+| Host | Served by | TLS |
+|---|---|---|
+| `api-nexus.pratyushes.dev` | Lightsail (Mumbai) directly, DNS-only `A` record to the static IP | Caddy, Let's Encrypt (HTTP-01), certs in the `caddy_data` volume |
+| `nexus.pratyushes.dev` | CloudFront (`PriceClass_200`, India edges) → S3 website bucket `nexus.pratyushes.dev` | ACM (us-east-1) |
+
+* Redirects that were Cloudflare rules (`/download`, `/install`,
+  `/install.ps1`) are the CloudFront Function `nexus-web-redirects`
+  (`deploy/cloudfront/redirects.js`), attached only to those three paths.
+* CloudFront config: `deploy/cloudfront/distribution.json`. The deploy
+  invalidates it when the repo variable `FRONTEND_CLOUDFRONT_ID` is set.
+* Cost: inside CloudFront's always-free tier (1 TB, 10 M requests, 2 M
+  function invocations a month); no logging, WAF or Origin Shield.
+* Lost with Cloudflare: its DDoS shield and bot challenge. The API keeps its
+  own rate limits; the front proxy trusts `X-Forwarded-For` only from
+  Cloudflare's ranges, so clients cannot spoof their address.
+* **Rollback:** turn the Cloudflare proxy (orange cloud) back on for the
+  record; port 80 still serves plain HTTP for Cloudflare's Flexible mode.
+
 ## Owner actions outside this repo
 
-* **Cloudflare:** SSL mode is Flexible (Cloudflare → origin on port 80).
-  Keep proxying on; consider a Health Check / notification on `/healthz` so
-  outages page someone, and look at 52x analytics for the reported windows.
+* **Cloudflare:** DNS only for the Nexus hosts (see "Edge" above). Other
+  sites on the zone are still proxied.
 * **Box size:** 1 GB RAM running Postgres, Docker, the API and now a 20 MB
   proxy is tight. Moving to the 2 GB plan removes the swap pressure behind
   the OOM kill.

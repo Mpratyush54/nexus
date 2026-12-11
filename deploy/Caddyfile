@@ -1,6 +1,16 @@
 # deploy/Caddyfile — the small front proxy on the Lightsail box.
 #
-# Cloudflare -> :80 (this proxy) -> server:8080 (the Go API).
+# Clients -> :443 (this proxy, TLS for api-nexus.pratyushes.dev) -> server:8080
+# (the Go API). Port 80 still answers plain HTTP for Cloudflare (Flexible SSL)
+# and the localhost health checks.
+#
+# Why direct TLS (2026-12): Cloudflare's free plan served Indian users
+# (Airtel, Jio) from Paris — ~300 ms round trips, packet loss, 1-5 s TLS
+# handshakes, and pages that hung for minutes at peak. The box is in Mumbai,
+# so api-nexus.pratyushes.dev now points at it directly (DNS only). Caddy
+# gets and renews the Let's Encrypt certificate itself; certificates live in
+# the caddy_data volume so deploys do not re-issue them. See
+# docs/reliability.md.
 #
 # Why it exists: a deploy recreates the API container, which takes about
 # 6-10 s (stop, migrate.sh, boot). Before, port 80 belonged to that
@@ -14,13 +24,15 @@
 # Memory: Caddy idles at ~15-25 MB (capped at 96 MB in compose).
 {
 	admin off
-	auto_https off
-	# Cloudflare sends X-Forwarded-For/-Proto; pass them through (the API
-	# rate-limits login by the first X-Forwarded-For hop and builds public
-	# URLs from X-Forwarded-Proto). Without this Caddy replaces them with
-	# Cloudflare's address and "http".
+	# Certificates only for the site blocks named below; :80 stays plain
+	# HTTP (no automatic HTTP->HTTPS redirect there).
+	auto_https disable_redirects
+	# Trust X-Forwarded-For/-Proto only from Cloudflare (requests proxied
+	# while the DNS record is orange-clouded). The API rate-limits login by
+	# the first X-Forwarded-For hop, so anyone else's header is replaced by
+	# their real address. List: https://www.cloudflare.com/ips/
 	servers {
-		trusted_proxies static 0.0.0.0/0 ::/0
+		trusted_proxies static 173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22 2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32
 		timeouts {
 			read_header 10s
 			# Longer than Cloudflare's 900 s origin keep-alive, so the
@@ -36,6 +48,32 @@
 	}
 }
 
+# The API upstream, shared by both listeners.
+(api) {
+	reverse_proxy server:8080 {
+		# Keep retrying the dial while the API restarts (deploys). Only
+		# requests that never reached the API are retried, so writes are
+		# never duplicated.
+		lb_try_duration 30s
+		lb_try_interval 250ms
+
+		# The API decides public URLs from Host / X-Forwarded-Proto; do not
+		# invent an X-Forwarded-Host it would prefer.
+		header_up -X-Forwarded-Host
+
+		# Stream responses (SSE, long MCP answers) as they are written.
+		flush_interval -1
+
+		transport http {
+			dial_timeout 2s
+			# Shorter than the API's IdleTimeout (16m): the proxy closes
+			# idle upstream connections first, never the other way round.
+			keepalive 5m
+			# No response_header_timeout: MCP tool calls may run long.
+		}
+	}
+}
+
 :80 {
 	# Cheap liveness of the proxy itself; Docker's healthcheck uses it.
 	handle /proxy-healthz {
@@ -43,27 +81,13 @@
 	}
 
 	handle {
-		reverse_proxy server:8080 {
-			# Keep retrying the dial while the API restarts (deploys). Only
-			# requests that never reached the API are retried, so writes are
-			# never duplicated.
-			lb_try_duration 30s
-			lb_try_interval 250ms
-
-			# The API decides public URLs from Host / X-Forwarded-Proto; do not
-			# invent an X-Forwarded-Host it would prefer.
-			header_up -X-Forwarded-Host
-
-			# Stream responses (SSE, long MCP answers) as they are written.
-			flush_interval -1
-
-			transport http {
-				dial_timeout 2s
-				# Shorter than the API's IdleTimeout (16m): the proxy closes
-				# idle upstream connections first, never the other way round.
-				keepalive 5m
-				# No response_header_timeout: MCP tool calls may run long.
-			}
-		}
+		import api
 	}
+}
+
+# Direct HTTPS. Clients reach the box without Cloudflare (DNS-only record).
+# The certificate is issued over HTTP-01 on :80, which works both before the
+# DNS switch (via Cloudflare) and after it.
+api-nexus.pratyushes.dev {
+	import api
 }
