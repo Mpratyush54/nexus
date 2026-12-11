@@ -169,3 +169,51 @@ jobs:
           export LIGHTSAIL_HOST="${LIGHTSAIL_HOST:-13.205.221.207}"
           export LIGHTSAIL_USER="${LIGHTSAIL_USER:-ubuntu}"
           bash deploy/deploy-lightsail.sh
+
+  # Interim (until the CloudFront distribution exists): nexus.pratyushes.dev
+  # is served from the Lightsail box in Mumbai, not S3 via Cloudflare — see
+  # docs/reliability.md "Edge". Copies the same build deploy-frontend uploaded.
+  deploy-web-lightsail:
+    name: Deploy PWA to Lightsail
+    runs-on: ubuntu-latest
+    needs: deploy-frontend
+    if: ${{ vars.DEPLOY_LIGHTSAIL == 'true' }}
+    timeout-minutes: 10
+    concurrency:
+      group: deploy-web-lightsail
+      cancel-in-progress: false
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Download PWA artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: nexus-pwa-${{ github.sha }}
+          path: pwa-dist
+
+      - name: Install SSH key
+        env:
+          LIGHTSAIL_SSH_KEY: ${{ secrets.LIGHTSAIL_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${LIGHTSAIL_SSH_KEY}" ]; then
+            echo "LIGHTSAIL_SSH_KEY secret is empty; set it in repo Settings → Secrets"
+            exit 1
+          fi
+          mkdir -p ~/.ssh
+          printf '%s\n' "$LIGHTSAIL_SSH_KEY" > ~/.ssh/central-memory-key.pem
+          chmod 600 ~/.ssh/central-memory-key.pem
+          printf 'Host *\n  ConnectTimeout 20\n  ServerAliveInterval 15\n  ServerAliveCountMax 4\n' > ~/.ssh/config
+          chmod 600 ~/.ssh/config
+
+      - name: Copy the build to the box
+        env:
+          LIGHTSAIL_HOST: ${{ secrets.LIGHTSAIL_HOST }}
+          LIGHTSAIL_USER: ${{ secrets.LIGHTSAIL_USER }}
+        run: |
+          set -euo pipefail
+          export LIGHTSAIL_KEY="$HOME/.ssh/central-memory-key.pem"
+          export LIGHTSAIL_HOST="${LIGHTSAIL_HOST:-13.205.221.207}"
+          export LIGHTSAIL_USER="${LIGHTSAIL_USER:-ubuntu}"
+          bash deploy/deploy-web-lightsail.sh pwa-dist
