@@ -122,7 +122,13 @@ nexus.pratyushes.dev {
 	header @other Cache-Control "public, max-age=60"
 
 	# /privacy -> privacy.html; client routes (/login, /app/...) -> the SPA
-	# shell, as the S3 error document did.
-	try_files {path} {path}.html /spa.html
+	# shell, as the S3 error document did. "/" is left alone so file_server
+	# answers it with index.html (the prerendered landing page), not the
+	# bare shell.
+	@spa {
+		not path /
+		file {path} {path}.html /spa.html
+	}
+	rewrite @spa {file_match.relative}
 	file_server
 }
