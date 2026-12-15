@@ -80,6 +80,14 @@
 		respond "ok" 200
 	}
 
+	# http://nexus.pratyushes.dev -> https (Cloudflare's "Always Use HTTPS"
+	# did this while the site was proxied). ACME HTTP-01 challenges are
+	# answered by Caddy before this route, so certificate renewal still works.
+	@web host nexus.pratyushes.dev
+	handle @web {
+		redir https://{host}{uri} 308
+	}
+
 	handle {
 		import api
 	}
