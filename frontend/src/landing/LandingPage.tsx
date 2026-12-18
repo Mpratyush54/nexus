@@ -417,7 +417,7 @@ const DATA_FACTS: { t: string; d: string }[] = [
   { t: 'What we never do', d: 'No ads, no analytics or tracking scripts, and we don’t sell your data.' },
 ]
 
-function DataBox() {
+export function DataBox() {
   return (
     <aside id="data" className="nx-data" aria-labelledby="data-title">
       <h3 id="data-title">
@@ -561,7 +561,15 @@ export function LandingPage() {
                     <h3>{f.q}</h3>
                     <ChevronDown size={18} aria-hidden="true" />
                   </summary>
-                  <p>{f.a}</p>
+                  <p>
+                    {f.a}
+                    {f.more && (
+                      <>
+                        {' '}
+                        <a href={f.more.href}>{f.more.label}</a>
+                      </>
+                    )}
+                  </p>
                 </details>
               ))}
             </div>

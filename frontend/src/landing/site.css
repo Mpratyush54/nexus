@@ -753,6 +753,33 @@ a.nx-shot-win { display: block; cursor: zoom-in; }
   .nx-legal-signin { display: none; }
 }
 
+/* guide pages (src/landing/memory-page.tsx): the legal layout, a little wider for the comparison table */
+.nx-article .nx-legal-in { max-width: calc(920px + var(--gut) * 2); }
+.nx-article .nx-legal-head h1 { font-size: clamp(36px, 5.2vw, 56px); line-height: 1.04; }
+.nx-article-lede { font-size: 18px; line-height: 1.6; color: var(--nx-ink); max-width: 68ch; text-wrap: pretty; }
+.nx-article .nx-legal-body ol { display: grid; gap: 10px; padding-left: 1.4em; list-style: decimal; }
+.nx-article .nx-legal-body ol li::marker { color: var(--nx-amber-ink); font: 500 14px var(--f-mono); }
+.nx-article .nx-data { margin: 8px 0 32px; }
+.nx-article .nx-data dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.nx-article .nx-faq summary h3 { font: 500 17.5px/1.4 var(--f-body); }
+.nx-table-wrap { overflow-x: auto; border: 1px solid var(--nx-rule-2); border-radius: var(--r-2); background: var(--nx-panel); }
+.nx-table-wrap:focus-visible { outline: 2px solid var(--nx-amber-ink); outline-offset: 3px; }
+.nx-table { width: 100%; min-width: 760px; table-layout: fixed; border-collapse: collapse; font-size: 14px; line-height: 1.5; }
+.nx-table th, .nx-table td { padding: 12px 14px; text-align: left; vertical-align: top; border-top: 1px solid var(--nx-rule); color: var(--nx-ink-2); }
+.nx-table thead th, .nx-table thead td { border-top: 0; font: 600 14px/1.35 var(--f-body); color: var(--nx-ink); background: var(--nx-panel-2); }
+.nx-table thead th:last-child { color: var(--nx-amber-ink); }
+.nx-table tbody th { font-weight: 600; color: var(--nx-ink); }
+.nx-table thead td { width: 16%; }
+.nx-table-note { font-size: 14px; color: var(--nx-ink-3); }
+.nx-article-cta { margin-top: 24px; padding: 32px; border: 1px solid var(--nx-rule-2); border-radius: var(--r-3); background: var(--nx-panel); display: grid; gap: 14px; }
+.nx-article-cta h2 { font-size: clamp(26px, 3.2vw, 34px); line-height: 1.1; }
+.nx-article-cta p { color: var(--nx-ink-2); max-width: 60ch; }
+.nx-article-cta-row { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 6px; }
+@media (max-width: 600px) {
+  .nx-article .nx-data dl { grid-template-columns: minmax(0, 1fr); }
+  .nx-article-cta { padding: 22px 20px; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .nx *, .nx *::before, .nx *::after { transition: none !important; animation: none !important; }
 }

@@ -56,8 +56,9 @@ SPA_ROUTES=(
 
 # Static pages that are not part of the SPA: scripts/prerender.tsx writes
 # dist/<page>.html, and each is also uploaded under its extensionless key
-# (/privacy, /terms) as text/html so the clean URL answers 200 with that page.
-STATIC_PAGES=(privacy terms)
+# (/privacy, /terms, /claude-code-memory) as text/html so the clean URL answers
+# 200 with that page.
+STATIC_PAGES=(privacy terms claude-code-memory)
 
 sync_bucket() {
   local target="$1"
@@ -105,7 +106,7 @@ sync_bucket() {
       --cache-control "public,max-age=60" --content-type "text/html; charset=utf-8" --only-show-errors
   done
 
-  # Legal pages: the .html copy came with the sync above; add the clean URL.
+  # Legal pages and the guide: the .html copy came with the sync above; add the clean URL.
   local page
   for page in "${STATIC_PAGES[@]}"; do
     aws s3 cp "frontend/dist/${page}.html" "s3://${target}/${page}" \

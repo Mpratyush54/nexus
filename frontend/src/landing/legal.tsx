@@ -317,32 +317,39 @@ function Terms() {
   )
 }
 
+/** The nav of the static pages (legal pages, /claude-code-memory): brand, Sign in and the OS-aware download. */
+export function StaticHeader() {
+  return (
+    <header className="nx-nav">
+      <div className="nx-wrap nx-nav-in">
+        <a className="nx-brand" href="/" aria-label="Nexus home">
+          <img src="/brand/nexus-app.svg" width="30" height="30" alt="" />
+          <span>Nexus</span>
+        </a>
+        <div className="nx-nav-end">
+          <a className="nx-legal-signin" href={SIGN_IN_PATH}>Sign in</a>
+          {/* The same OS-aware pair as the landing nav (client.ts sets html[data-os]). */}
+          <a className="nx-btn nx-btn-primary nx-btn-sm" data-for="win other" href={DOWNLOAD_URL} aria-label="Download Nexus for Windows">
+            <Download size={15} aria-hidden="true" /> Download
+          </a>
+          <a className="nx-btn nx-btn-primary nx-btn-sm" data-for="mac" href={MAC_DOWNLOAD_URL} aria-label="Download the Nexus macOS beta">
+            <Download size={15} aria-hidden="true" /> Download
+          </a>
+          <a className="nx-btn nx-btn-primary nx-btn-sm" data-for="mobile" href={DEMO_PATH}>
+            Live demo
+          </a>
+        </div>
+      </div>
+    </header>
+  )
+}
+
 export function LegalPage({ kind }: { kind: LegalKind }) {
   const meta = LEGAL_META[kind]
   return (
     <div className="nx">
       <a className="nx-skip" href="#main">Skip to content</a>
-      <header className="nx-nav">
-        <div className="nx-wrap nx-nav-in">
-          <a className="nx-brand" href="/" aria-label="Nexus home">
-            <img src="/brand/nexus-app.svg" width="30" height="30" alt="" />
-            <span>Nexus</span>
-          </a>
-          <div className="nx-nav-end">
-            <a className="nx-legal-signin" href={SIGN_IN_PATH}>Sign in</a>
-            {/* The same OS-aware pair as the landing nav (client.ts sets html[data-os]). */}
-            <a className="nx-btn nx-btn-primary nx-btn-sm" data-for="win other" href={DOWNLOAD_URL} aria-label="Download Nexus for Windows">
-              <Download size={15} aria-hidden="true" /> Download
-            </a>
-            <a className="nx-btn nx-btn-primary nx-btn-sm" data-for="mac" href={MAC_DOWNLOAD_URL} aria-label="Download the Nexus macOS beta">
-              <Download size={15} aria-hidden="true" /> Download
-            </a>
-            <a className="nx-btn nx-btn-primary nx-btn-sm" data-for="mobile" href={DEMO_PATH}>
-              Live demo
-            </a>
-          </div>
-        </div>
-      </header>
+      <StaticHeader />
       <main id="main" className="nx-legal">
         <div className="nx-wrap nx-legal-in">
           <a className="nx-legal-back" href="/">
