@@ -554,6 +554,23 @@ a.nx-shot-win { display: block; cursor: zoom-in; }
   .nx-more-list { grid-template-columns: minmax(0, 1fr); gap: 16px; }
 }
 
+/* "Where your data lives": a plain panel under the extras, facts from /privacy. */
+.nx-data { margin-top: 56px; padding: 28px 32px; background: var(--nx-panel); border: 1px solid var(--nx-rule-2); border-radius: var(--r-2); }
+.nx .nx-data h3 { display: flex; align-items: center; gap: 10px; margin: 0; font: 600 19px/1.3 var(--f-body); }
+.nx-data h3 svg { flex: none; color: var(--nx-amber-ink); }
+.nx-data dl { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px 28px; margin: 20px 0 0; }
+.nx-data dt { font: 600 15px/1.35 var(--f-body); color: var(--nx-ink); }
+.nx-data dd { margin: 4px 0 0; font-size: 14px; line-height: 1.5; color: var(--nx-ink-2); }
+.nx-data-more { margin: 20px 0 0; font-size: 14px; }
+.nx-data-more a { color: var(--nx-ink); text-decoration: underline; text-underline-offset: 3px; }
+@media (max-width: 980px) {
+  .nx-data dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 600px) {
+  .nx-data { margin-top: 40px; padding: 22px 20px; }
+  .nx-data dl { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+}
+
 /* Never wider than half the poster's 1920px, so it stays sharp at 2x. */
 .nx-film {
   position: relative; width: 100%; max-width: 960px; justify-self: center; aspect-ratio: 16 / 9; border-radius: var(--r-3); overflow: hidden;

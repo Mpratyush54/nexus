@@ -5,7 +5,7 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { AGENTS, DEMO_PATH, DOWNLOAD_URL, FAQ, FEATURES, LATEST_VERSION, MAC_DOWNLOAD_URL } from '../src/landing/content'
+import { AGENTS, DEMO_PATH, DESCRIPTION, DOWNLOAD_URL, FAQ, FEATURES, LATEST_VERSION, MAC_DOWNLOAD_URL, TITLE } from '../src/landing/content'
 import { LandingPage } from '../src/landing/LandingPage'
 import { LegalPage } from '../src/landing/legal'
 import { detectOS } from '../src/landing/os'
@@ -169,6 +169,46 @@ test('structured data describes the features and the FAQ in plain text', () => {
   assert.match(prerender, /featureList: FEATURES/)
   assert.match(prerender, /softwareVersion: LATEST_VERSION/)
   assert.equal(LATEST_VERSION, '0.4.6')
+})
+
+test('title and description name Claude Code memory and the MCP memory server, and index.html matches them', () => {
+  assert.ok(TITLE.length <= 60, `title is ${TITLE.length} characters`)
+  assert.ok(DESCRIPTION.length <= 160, `description is ${DESCRIPTION.length} characters`)
+  assert.match(TITLE, /Claude Code memory/)
+  assert.match(DESCRIPTION, /Claude Code memory/)
+  assert.match(DESCRIPTION, /MCP memory server/)
+  const index = read('index.html')
+  assert.ok(index.includes(`<title>${TITLE}</title>`))
+  assert.ok(index.includes(`<meta name="description" content="${DESCRIPTION}" />`))
+  for (const k of ['og:title', 'twitter:title']) assert.ok(index.includes(`"${k}" content="${TITLE}"`), k)
+  for (const k of ['og:description', 'twitter:description']) assert.ok(index.includes(`"${k}" content="${DESCRIPTION}"`), k)
+  assert.match(html, /<h2 id="final-title">Claude Code memory for every agent\.<\/h2>/)
+  assert.match(html, /MCP memory server/)
+})
+
+test('the FAQ compares Nexus with Claude Code’s built-in memory', () => {
+  const f = FAQ.find((x) => x.q === 'How is this different from Claude Code’s built-in memory?')
+  assert.ok(f, 'question missing')
+  for (const part of ['CLAUDE.md', 'auto memory', 'MCP', 'teammates', 'why a line changed', 'stale', 'AGENTS.md']) assert.ok(f.a.includes(part), part)
+  assert.ok(html.includes('How is this different from Claude Code’s built-in memory?'))
+})
+
+test('"Where your data lives" states the region, redaction and its limit, and links the privacy policy', () => {
+  const box = html.match(/<aside id="data"[\s\S]*?<\/aside>/)?.[0] ?? ''
+  assert.ok(box, 'data box missing')
+  for (const part of ['Where your data lives', 'ap-south-1', 'Mumbai', 'diffs', 'commands it ran', 'unusual format', 'No ads', 'don’t sell', 'href="/privacy"']) {
+    assert.ok(box.includes(part), `data box lacks ${part}`)
+  }
+  // Only what the privacy policy states: no claims it doesn't make.
+  assert.ok(!/encrypt|train/i.test(box))
+})
+
+test('llms.txt ships as a static file with the facts an assistant needs', () => {
+  const txt = read('public', 'llms.txt')
+  assert.match(txt, /^# Nexus\n/)
+  for (const part of ['MCP memory server', 'Claude Code, Codex, Cursor, OpenCode, Gemini and Kimi', 'free plan', 'ap-south-1 (Mumbai)', 'redacted', 'Neural Nexus', '/demo', '/download', '/privacy', '/terms', 'github.com/Mpratyush54/nexus', 'support@pratyushes.dev']) {
+    assert.ok(txt.includes(part), `llms.txt lacks ${part}`)
+  }
 })
 
 test('the film poster is a sharp 1920px frame served at 1x and 2x, under a scrim and a play badge', () => {
