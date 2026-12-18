@@ -470,3 +470,58 @@ test('ambient: phones get one strip under the buttons, and low-power devices dra
   assert.equal(none.layout(), 'none')
   none.stop()
 })
+
+/* ---------- /claude-code-memory (src/landing/memory-page.tsx) ---------- */
+
+test('the Claude Code memory guide: title, description, H1 and an opening that answers directly', async () => {
+  const m = await import('../src/landing/memory-page')
+  assert.ok(m.MEMORY_PAGE_TITLE.length <= 60, `title is ${m.MEMORY_PAGE_TITLE.length} chars`)
+  assert.ok(m.MEMORY_PAGE_DESCRIPTION.length <= 160, `description is ${m.MEMORY_PAGE_DESCRIPTION.length} chars`)
+  assert.match(m.MEMORY_PAGE_TITLE, /Claude Code memory/)
+  assert.match(m.MEMORY_PAGE_DESCRIPTION, /MCP memory server/)
+  const page = renderToStaticMarkup(createElement(m.MemoryPage))
+  assert.equal(count(page, '<h1'), 1)
+  assert.match(page, /<h1>Claude Code memory[^<]*MCP memory server[^<]*<\/h1>/)
+  // The first paragraph after the H1 is the direct answer.
+  const lede = page.match(/<\/h1><p class="nx-article-lede">([^<]*)<\/p>/)?.[1] ?? ''
+  for (const part of ['built in', 'CLAUDE.md', 'auto memory', 'MCP memory server', 'Nexus', 'several agents', 'teammates', 'why a line']) assert.ok(lede.includes(part), `lede lacks ${part}`)
+  for (const id of ['built-in', 'limits', 'mcp', 'compare', 'wrong-pick', 'setup', 'faq']) assert.match(page, new RegExp(`<section id="${id}"`), id)
+  assert.match(page, /<aside id="data"/)
+  // Links back to the homepage and the download, and cites every source.
+  for (const href of ['href="/"', `href="${DOWNLOAD_URL}"`, `href="${m.SOURCES.claude}"`, `href="${m.SOURCES.claudeMem}"`, `href="${m.SOURCES.contextMemory}"`]) assert.ok(page.includes(href), href)
+})
+
+test('the comparison table covers four options and six rows, and never guesses', async () => {
+  const m = await import('../src/landing/memory-page')
+  assert.deepEqual([...m.COMPARE_COLUMNS], ['Built-in CLAUDE.md / auto memory', 'claude-mem', 'context-memory', 'Nexus'])
+  assert.deepEqual(
+    m.COMPARE_ROWS.map((r) => r.row),
+    ['Where it’s stored', 'Which agents can read it', 'Team sharing', 'Line history (why a line changed)', 'Price', 'Install'],
+  )
+  const page = renderToStaticMarkup(createElement(m.MemoryPage))
+  assert.equal(count(page, '<tr>'), 7)
+  // No claims the sources don't make: no user numbers, encryption or training.
+  assert.ok(!/encrypt|train|\d[\d,.]*\+? (users|developers|teams)/i.test(page))
+})
+
+test('the guide FAQ is emitted as FAQPage JSON-LD next to a TechArticle by Neural Nexus', () => {
+  const src = read('scripts', 'prerender.tsx')
+  for (const part of ["'@type': 'TechArticle'", "'@type': 'FAQPage'", 'MEMORY_FAQ.map', "name: 'Neural Nexus'", 'dateModified', 'MEMORY_PAGE_PATH']) assert.ok(src.includes(part), part)
+})
+
+test('the guide FAQ has 4-6 questions, including the ones people ask', async () => {
+  const m = await import('../src/landing/memory-page')
+  assert.ok(m.MEMORY_FAQ.length >= 4 && m.MEMORY_FAQ.length <= 6)
+  for (const q of ['Does Claude Code remember previous sessions?', 'What is an MCP memory server?', 'Can Cursor and Claude Code share memory?', 'Is my code uploaded?']) {
+    assert.ok(m.MEMORY_FAQ.some((f) => f.q === q), q)
+  }
+})
+
+test('the homepage links to the guide from the built-in memory answer and the footer; sitemap and llms.txt list it', () => {
+  const faq = html.match(/<section id="faq"[\s\S]*?<\/section>/)?.[0] ?? ''
+  assert.ok(faq.includes('href="/claude-code-memory"'), 'FAQ link missing')
+  const foot = html.match(/<footer[\s\S]*?<\/footer>/)?.[0] ?? ''
+  assert.ok(foot.includes('href="/claude-code-memory"'), 'footer link missing')
+  assert.ok(read('public', 'sitemap.xml').includes('<loc>https://nexus.pratyushes.dev/claude-code-memory</loc>'))
+  assert.ok(read('public', 'llms.txt').includes('https://nexus.pratyushes.dev/claude-code-memory'))
+})

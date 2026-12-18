@@ -13,6 +13,8 @@ export const DEMO_PATH = '/demo'
 // Static legal pages, prerendered by scripts/prerender.tsx (no React at runtime).
 export const PRIVACY_PATH = '/privacy'
 export const TERMS_PATH = '/terms'
+// The Claude Code memory guide (src/landing/memory-page.tsx), prerendered the same way.
+export const MEMORY_PAGE_PATH = '/claude-code-memory'
 export const LEGAL_UPDATED = '25 November 2026'
 // Public contact points. Both mailboxes forward (Cloudflare Email Routing) to
 // the owner; security reports go to a private GitHub security advisory.
@@ -64,7 +66,8 @@ export const AGENTS = [
 
 export type AgentId = (typeof AGENTS)[number]['id']
 
-export const FAQ: { q: string; a: string }[] = [
+// `more` is an optional link shown after the answer on the page (not in the JSON-LD).
+export const FAQ: { q: string; a: string; more?: { href: string; label: string } }[] = [
   {
     q: 'What is Nexus?',
     a: 'Nexus is a desktop app for Windows (with a macOS beta) plus a cloud server. You chat with all your AI coding agents in one place, and what they learn becomes one shared project memory that every agent can look things up in. There is a free plan; paid plans are not open yet.',
@@ -80,6 +83,7 @@ export const FAQ: { q: string; a: string }[] = [
   {
     q: 'How is this different from Claude Code’s built-in memory?',
     a: 'Claude Code’s built-in memory (CLAUDE.md files and auto memory) is free and lives in local files on your computer, and only Claude Code reads it. Nexus keeps one memory on a server that all six agents (Claude Code, Codex, Cursor, OpenCode, Gemini and Kimi) read over MCP, and you can share it with teammates. It also keeps a history for every line, so you can ask why a line changed, and flags a memory as stale when the code it describes changes. Nexus works with your CLAUDE.md and AGENTS.md rules files, which you can edit in the app; it doesn’t replace them.',
+    more: { href: MEMORY_PAGE_PATH, label: 'Read the full comparison of Claude Code memory options.' },
   },
   {
     q: 'Can I undo what an agent changed?',
