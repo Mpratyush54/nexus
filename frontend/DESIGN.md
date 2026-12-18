@@ -4,7 +4,7 @@ Applies to the public site at `/` (`src/landing/`). The signed-in web app keeps 
 
 Direction: **a quiet dark workspace with one amber highlighter.** A near-black page that matches the app it shows, a fine grain and a warm glow for depth (never flat black, never gaudy), quiet type, and amber used only where Nexus adds something: the flow of chats into memory, a selected tab, a focus ring. The site is **dark only**: the screenshots and film are dark, so a light page around them made no sense. No stock imagery, no fake screenshots.
 
-One story: **every coding agent in one app, with one shared memory.** Page order: hero (headline, short lede, OS-aware download + live demo) with the animated *how it works* pipeline as its visual (agents → Nexus: capture, redact, memory → what you get) → one tabbed feature showcase (Chat · Control · Memory · Live; one crisp shot per tab) → a band with the film beside six one-line extras → FAQ (six questions, two columns) → final download with the macOS note. About 4,500px at 1440.
+One story: **every coding agent in one app, with one shared memory.** Page order: hero (headline, short lede, OS-aware download + live demo) with the animated *how it works* pipeline as its visual (agents → Nexus: capture, redact, memory → what you get) → one tabbed feature showcase (Chat · Control · Memory · Live; one crisp shot per tab) → a band with the film beside six one-line extras → a "Where your data lives" panel (facts from /privacy) → FAQ (seven questions, two columns) → final download with the macOS note. About 4,500px at 1440.
 
 Not based on UXKIN references (not connected); built from the existing Nexus brand mark (graphite, light stone, amber) and the app's own UI.
 

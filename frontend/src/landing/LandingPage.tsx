@@ -28,6 +28,7 @@ import {
   DOWNLOAD_URL,
   MAC_DOWNLOAD_URL,
   FILM_DURATION,
+  PRIVACY_PATH,
   FAQ,
   LATEST_VERSION,
   SIGN_IN_PATH,
@@ -395,6 +396,48 @@ const MORE = [
   { icon: Smartphone, t: 'Works on your phone', d: 'The web app has the same chats.' },
 ]
 
+/* ---------- where your data lives (facts from /privacy, src/landing/legal.tsx) ---------- */
+
+// Keep in step with the privacy policy: what uploads, where it is stored,
+// redaction and its limit, and what we never do. The region comes from the
+// owner (deploy.yml also deploys to ap-south-1).
+const DATA_FACTS: { t: string; d: string }[] = [
+  {
+    t: 'What uploads',
+    d: 'From the folders you add: your chats with each agent, the files it read, its edits and their diffs, and the commands it ran with their output.',
+  },
+  {
+    t: 'Where it’s stored',
+    d: 'Your account on the Nexus server, on Amazon Web Services in the ap-south-1 region (Mumbai). To search by meaning, memory text is also sent to an embedding service.',
+  },
+  {
+    t: 'Secrets are removed first',
+    d: 'On your computer, before upload, API keys, tokens, private keys and passwords are replaced with [REDACTED]. This matches common patterns, so it can miss a secret in an unusual format.',
+  },
+  { t: 'What we never do', d: 'No ads, no analytics or tracking scripts, and we don’t sell your data.' },
+]
+
+function DataBox() {
+  return (
+    <aside id="data" className="nx-data" aria-labelledby="data-title">
+      <h3 id="data-title">
+        <ShieldCheck size={18} strokeWidth={1.75} aria-hidden="true" /> Where your data lives
+      </h3>
+      <dl>
+        {DATA_FACTS.map((f) => (
+          <div key={f.t}>
+            <dt>{f.t}</dt>
+            <dd>{f.d}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="nx-data-more">
+        <a href={PRIVACY_PATH}>Read the privacy policy</a>
+      </p>
+    </aside>
+  )
+}
+
 const POSTER_SET = (ext: string) => `/landing/nexus-film-poster-960.${ext} 960w, /landing/nexus-film-poster-1920.${ext} 1920w`
 const POSTER_SIZES = '(min-width: 1288px) 640px, (min-width: 980px) 52vw, calc(100vw - 32px)'
 
@@ -503,6 +546,9 @@ export function LandingPage() {
               </ul>
             </div>
           </div>
+          <div className="nx-wrap">
+            <DataBox />
+          </div>
         </section>
 
         <section id="faq" className="nx-section nx-faq-section" aria-labelledby="faq-title">
@@ -525,8 +571,11 @@ export function LandingPage() {
         <section id="download" className="nx-final" aria-labelledby="final-title">
           <div className="nx-wrap nx-final-in">
             <img className="nx-final-mark" src="/brand/nexus-app.svg" width="56" height="56" alt="" />
-            <h2 id="final-title">Give every agent the same memory.</h2>
-            <p className="nx-final-lede">Free to start. Install the beta, connect your agents, and your next chat begins with what the last one learned.</p>
+            <h2 id="final-title">Claude Code memory for every agent.</h2>
+            <p className="nx-final-lede">
+              Free to start. Nexus is an MCP memory server with a desktop app: install the beta, connect your agents, and your next chat
+              begins with what the last one learned.
+            </p>
             <CtaGroup />
             <a className="nx-final-link" href={SIGN_UP_PATH}>
               Or create a free account <ArrowRight size={16} aria-hidden="true" />

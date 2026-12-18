@@ -1,0 +1,34 @@
+# Nexus
+
+> Nexus is persistent, shared memory for AI coding agents (Claude Code, Codex, Cursor, OpenCode, Gemini and Kimi), served as an MCP memory server, with a Windows app (macOS beta) and a web app. Made by Neural Nexus.
+
+Nexus captures the chats you have with your coding agents, from the Nexus app, a terminal or an editor, and turns what they decide into one project memory. Every connected agent can search that memory over MCP, read a short project brief at the start of a session, see a file's history and ask why a line changed. Memories are flagged as stale when the code they describe changes. You can chat with all six agents in one app, review and undo their edits, and share chats and projects with teammates.
+
+## Key facts
+
+- What it is: an MCP memory server plus a native desktop app (Windows; macOS beta for Apple silicon, macOS 12 or later) and a web app that works in any modern browser, phones included.
+- Agents supported: Claude Code, Codex, Cursor, OpenCode, Gemini and Kimi.
+- Other operating systems: there is no Linux desktop app or command-line client; agents on any OS can connect to Nexus memory over MCP.
+- How it differs from Claude Code's built-in memory: CLAUDE.md files and auto memory are local files that only Claude Code reads. Nexus keeps one memory on a server that all six agents read over MCP, can be shared with teammates, and adds line history and stale flags. It works with your CLAUDE.md and AGENTS.md rules files rather than replacing them.
+- Price: free plan. Paid plans are not open yet.
+- Status: pre-release (beta).
+- Where data lives: captured chats, files the agent read, edits and diffs, and command output upload to your account on the Nexus server, hosted on Amazon Web Services in ap-south-1 (Mumbai).
+- Secrets: API keys, tokens, private keys and passwords are redacted on your computer before upload, by pattern matching, which can miss a secret in an unusual format.
+- No ads, no analytics or tracking scripts, no data selling.
+- Made by: Neural Nexus.
+
+## Links
+
+- [Home](https://nexus.pratyushes.dev/): what Nexus does, features and FAQ
+- [Live demo](https://nexus.pratyushes.dev/demo): the real web app on sample data, no account needed
+- [Download for Windows](https://nexus.pratyushes.dev/download)
+- [Download the macOS beta](https://github.com/Mpratyush54/nexus/releases/latest/download/Nexus.dmg)
+- [Create a free account](https://nexus.pratyushes.dev/signup)
+- [Privacy policy](https://nexus.pratyushes.dev/privacy)
+- [Terms of service](https://nexus.pratyushes.dev/terms)
+- [Source code on GitHub](https://github.com/Mpratyush54/nexus)
+
+## Contact
+
+- Support: support@pratyushes.dev or [GitHub issues](https://github.com/Mpratyush54/nexus/issues)
+- Privacy and data requests: privacy@pratyushes.dev

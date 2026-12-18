@@ -24,9 +24,11 @@ export const PRIVACY_EMAIL = 'privacy@pratyushes.dev'
 // Full product film: 1 min 26 s, music only (captions describe the sound).
 export const FILM_DURATION = '1:26'
 
-export const TITLE = 'Nexus: shared memory for every AI coding agent'
+// Title ≤60 characters and description ≤160: index.html repeats both (title,
+// meta description, og:*, twitter:*), and a landing test keeps them in step.
+export const TITLE = 'Nexus: Claude Code memory shared across AI agents'
 export const DESCRIPTION =
-  'Nexus is a native desktop app and cloud server that gives Claude Code, Codex, Cursor, OpenCode, Gemini and Kimi one shared memory and one chat. Agents keep working in the background, ask before they act, and every change can be reviewed or undone.'
+  'Claude Code memory every agent shares. Nexus is an MCP memory server with a Windows app and web app for Claude Code, Codex, Cursor, OpenCode, Gemini and Kimi.'
 
 // The newest desktop release the page describes (the "New in" note and the
 // structured data). Bump it with each release that changes what the page shows.
@@ -74,6 +76,10 @@ export const FAQ: { q: string; a: string }[] = [
   {
     q: 'How do agents use the shared memory?',
     a: 'With one click, Nexus connects each agent to your shared memory (using MCP, the standard way agents get extra tools). Agents can then search memory, see a file’s history and ask why a line changed, and they read a short project brief first, so a new session starts with what earlier sessions decided instead of from zero.',
+  },
+  {
+    q: 'How is this different from Claude Code’s built-in memory?',
+    a: 'Claude Code’s built-in memory (CLAUDE.md files and auto memory) is free and lives in local files on your computer, and only Claude Code reads it. Nexus keeps one memory on a server that all six agents (Claude Code, Codex, Cursor, OpenCode, Gemini and Kimi) read over MCP, and you can share it with teammates. It also keeps a history for every line, so you can ask why a line changed, and flags a memory as stale when the code it describes changes. Nexus works with your CLAUDE.md and AGENTS.md rules files, which you can edit in the app; it doesn’t replace them.',
   },
   {
     q: 'Can I undo what an agent changed?',
