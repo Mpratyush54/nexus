@@ -4,6 +4,7 @@ import {
   DOWNLOAD_URL,
   MAC_DOWNLOAD_URL,
   MEMORY_PAGE_PATH,
+  CURSOR_PAGE_PATH,
   GITHUB_URL,
   ISSUES_URL,
   PRIVACY_PATH,
@@ -29,6 +30,7 @@ const COLUMNS: { title: string; links: { label: string; href: string }[] }[] = [
       { label: 'Web app', href: WEB_APP_PATH },
       { label: 'Questions', href: '/#faq' },
       { label: 'Claude Code memory guide', href: MEMORY_PAGE_PATH },
+      { label: 'Cursor vs Claude Code', href: CURSOR_PAGE_PATH },
     ],
   },
   {

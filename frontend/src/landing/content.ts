@@ -15,6 +15,8 @@ export const PRIVACY_PATH = '/privacy'
 export const TERMS_PATH = '/terms'
 // The Claude Code memory guide (src/landing/memory-page.tsx), prerendered the same way.
 export const MEMORY_PAGE_PATH = '/claude-code-memory'
+// The Cursor vs Claude Code article (src/landing/cursor-page.tsx), prerendered the same way.
+export const CURSOR_PAGE_PATH = '/cursor-vs-claude-code'
 export const LEGAL_UPDATED = '25 November 2026'
 // Public contact points. Both mailboxes forward (Cloudflare Email Routing) to
 // the owner; security reports go to a private GitHub security advisory.

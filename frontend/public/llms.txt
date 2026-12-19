@@ -21,6 +21,7 @@ Nexus captures the chats you have with your coding agents, from the Nexus app, a
 
 - [Home](https://nexus.pratyushes.dev/): what Nexus does, features and FAQ
 - [Claude Code memory: built-in vs MCP memory servers](https://nexus.pratyushes.dev/claude-code-memory): how CLAUDE.md and auto memory work, their limits, and a comparison with claude-mem, context-memory and Nexus
+- [Cursor vs Claude Code: when to use each, and both](https://nexus.pratyushes.dev/cursor-vs-claude-code): Cursor (now Grok Build) and Claude Code compared on where each runs, models, rules files, MCP and price, and how to use both on one project with a shared memory
 - [Live demo](https://nexus.pratyushes.dev/demo): the real web app on sample data, no account needed
 - [Download for Windows](https://nexus.pratyushes.dev/download)
 - [Download the macOS beta](https://github.com/Mpratyush54/nexus/releases/latest/download/Nexus.dmg)
