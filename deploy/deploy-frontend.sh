@@ -56,9 +56,9 @@ SPA_ROUTES=(
 
 # Static pages that are not part of the SPA: scripts/prerender.tsx writes
 # dist/<page>.html, and each is also uploaded under its extensionless key
-# (/privacy, /terms, /claude-code-memory) as text/html so the clean URL answers
-# 200 with that page.
-STATIC_PAGES=(privacy terms claude-code-memory)
+# (/privacy, /terms, /claude-code-memory, /cursor-vs-claude-code) as text/html
+# so the clean URL answers 200 with that page.
+STATIC_PAGES=(privacy terms claude-code-memory cursor-vs-claude-code)
 
 sync_bucket() {
   local target="$1"

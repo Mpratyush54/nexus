@@ -1,6 +1,6 @@
 import { ArrowLeft, ArrowRight, ChevronDown, Download } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { DEMO_PATH, DOWNLOAD_URL, MAC_DOWNLOAD_URL, MEMORY_PAGE_PATH, SIGN_UP_PATH } from './content'
+import { CURSOR_PAGE_PATH, DEMO_PATH, DOWNLOAD_URL, MAC_DOWNLOAD_URL, MEMORY_PAGE_PATH, SIGN_UP_PATH } from './content'
 import { DataBox } from './LandingPage'
 import { StaticHeader } from './legal'
 import { SiteFooter } from './SiteFooter'
@@ -177,7 +177,8 @@ export function MemoryPage() {
               <ul>
                 <li>
                   <strong>Only Claude Code reads it.</strong> CLAUDE.md and auto memory are Claude Code’s files. If you also use Codex, Cursor or
-                  another agent, they don’t see what Claude Code learned.
+                  another agent, they don’t see what Claude Code learned. (See <a href={CURSOR_PAGE_PATH}>Cursor vs Claude Code</a> for using two
+                  agents on one project.)
                 </li>
                 <li>
                   <strong>It lives in local files.</strong> Auto memory is stored under <code>~/.claude/projects/</code> in your home folder. The

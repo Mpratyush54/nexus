@@ -525,3 +525,51 @@ test('the homepage links to the guide from the built-in memory answer and the fo
   assert.ok(read('public', 'sitemap.xml').includes('<loc>https://nexus.pratyushes.dev/claude-code-memory</loc>'))
   assert.ok(read('public', 'llms.txt').includes('https://nexus.pratyushes.dev/claude-code-memory'))
 })
+
+/* ---------- /cursor-vs-claude-code (src/landing/cursor-page.tsx) ---------- */
+
+test('Cursor vs Claude Code: title, description, H1 and an opening that answers directly', async () => {
+  const m = await import('../src/landing/cursor-page')
+  assert.ok(m.CURSOR_PAGE_TITLE.length <= 60, `title is ${m.CURSOR_PAGE_TITLE.length} chars`)
+  assert.ok(m.CURSOR_PAGE_DESCRIPTION.length <= 160, `description is ${m.CURSOR_PAGE_DESCRIPTION.length} chars`)
+  assert.match(m.CURSOR_PAGE_TITLE, /^Cursor vs Claude Code/)
+  const page = renderToStaticMarkup(createElement(m.CursorPage))
+  assert.equal(count(page, '<h1'), 1)
+  assert.match(page, /<h1>Cursor vs Claude Code[^<]*<\/h1>/)
+  const lede = page.match(/<\/h1><p class="nx-article-lede">([^<]*)<\/p>/)?.[1] ?? ''
+  for (const part of ['Cursor', 'Grok Build', 'Claude Code', 'terminal', 'Pick Cursor', 'Pick Claude Code', 'both', 'memory']) assert.ok(lede.includes(part), `lede lacks ${part}`)
+  for (const id of ['rename', 'compare', 'choose', 'both', 'nexus', 'faq']) assert.match(page, new RegExp(`<section id="${id}"`), id)
+  assert.match(page, /<aside id="data"/)
+  // Cites every source, and links to the memory guide, the demo and the download.
+  for (const href of ['href="/"', 'href="/claude-code-memory"', 'href="/demo"', `href="${DOWNLOAD_URL}"`, ...Object.values(m.SOURCES).map((u) => `href="${u}"`)]) {
+    assert.ok(page.includes(href), href)
+  }
+})
+
+test('the Cursor vs Claude Code table has two columns and eight rows, and never guesses', async () => {
+  const m = await import('../src/landing/cursor-page')
+  assert.deepEqual([...m.COMPARE_COLUMNS], ['Cursor (now Grok Build)', 'Claude Code'])
+  assert.equal(m.COMPARE_ROWS.length, 8)
+  const page = renderToStaticMarkup(createElement(m.CursorPage))
+  assert.equal(count(page, '<tr>'), 9)
+  assert.ok(!/encrypt|train|\d[\d,.]*\+? (users|developers|teams)/i.test(page))
+})
+
+test('the Cursor vs Claude Code FAQ is emitted as FAQPage JSON-LD next to a TechArticle', async () => {
+  const src = read('scripts', 'prerender.tsx')
+  for (const part of ['CURSOR_FAQ.map', 'CURSOR_PAGE_PATH', 'CursorPage']) assert.ok(src.includes(part), part)
+  const m = await import('../src/landing/cursor-page')
+  assert.ok(m.CURSOR_FAQ.length >= 4 && m.CURSOR_FAQ.length <= 6)
+  for (const q of ['Is Cursor better than Claude Code?', 'Can I use Claude Code inside Cursor?', 'Do Cursor and Claude Code share memory?']) {
+    assert.ok(m.CURSOR_FAQ.some((f) => f.q === q), q)
+  }
+})
+
+test('the footer and the memory guide link to Cursor vs Claude Code; sitemap and llms.txt list it', async () => {
+  const foot = html.match(/<footer[\s\S]*?<\/footer>/)?.[0] ?? ''
+  assert.ok(foot.includes('href="/cursor-vs-claude-code"'), 'footer link missing')
+  const mem = await import('../src/landing/memory-page')
+  assert.ok(renderToStaticMarkup(createElement(mem.MemoryPage)).includes('href="/cursor-vs-claude-code"'), 'memory guide link missing')
+  assert.ok(read('public', 'sitemap.xml').includes('<loc>https://nexus.pratyushes.dev/cursor-vs-claude-code</loc>'))
+  assert.ok(read('public', 'llms.txt').includes('https://nexus.pratyushes.dev/cursor-vs-claude-code'))
+})
