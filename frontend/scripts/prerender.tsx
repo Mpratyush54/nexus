@@ -2,16 +2,26 @@
  * Post-build: render the landing page to static HTML inside dist/index.html so
  * crawlers and first paint get real content without running JavaScript.
  * Also adds the landing stylesheet, font preload and JSON-LD, and writes the
- * static legal pages (dist/privacy.html, dist/terms.html) and the Claude Code
- * memory guide (dist/claude-code-memory.html).
+ * static legal pages (dist/privacy.html, dist/terms.html), the Claude Code
+ * memory guide (dist/claude-code-memory.html) and the Cursor vs Claude Code
+ * article (dist/cursor-vs-claude-code.html).
  */
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createElement } from 'react'
+import { createElement, type FunctionComponent } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { DESCRIPTION, DOWNLOAD_URL, FAQ, FEATURES, GITHUB_URL, LATEST_VERSION, SITE_URL } from '../src/landing/content'
 import { LandingPage } from '../src/landing/LandingPage'
+import {
+  CURSOR_FAQ,
+  CURSOR_PAGE_DESCRIPTION,
+  CURSOR_PAGE_H1,
+  CURSOR_PAGE_MODIFIED_ISO,
+  CURSOR_PAGE_PATH,
+  CURSOR_PAGE_TITLE,
+  CursorPage,
+} from '../src/landing/cursor-page'
 import { LEGAL_META, LegalPage, type LegalKind } from '../src/landing/legal'
 import {
   MEMORY_FAQ,
@@ -143,10 +153,20 @@ for (const kind of ['privacy', 'terms'] as LegalKind[]) {
   written.push(path.relative(root, out))
 }
 
-// The Claude Code memory guide (/claude-code-memory), with TechArticle,
-// FAQPage and breadcrumb structured data.
-{
-  const url = `${SITE_URL}${MEMORY_PAGE_PATH}`
+// Article pages (/claude-code-memory, /cursor-vs-claude-code), each with
+// TechArticle, FAQPage and breadcrumb structured data.
+function writeArticle(a: {
+  path: string
+  title: string
+  description: string
+  h1: string
+  modified: string
+  crumb: string
+  about: string[]
+  faq: { q: string; a: string }[]
+  component: FunctionComponent
+}) {
+  const url = `${SITE_URL}${a.path}`
   const publisher = { '@type': 'Organization', name: 'Neural Nexus', url: `${SITE_URL}/`, logo: `${SITE_URL}/pwa-512.png` }
   const ld = {
     '@context': 'https://schema.org',
@@ -154,44 +174,70 @@ for (const kind of ['privacy', 'terms'] as LegalKind[]) {
       {
         '@type': 'TechArticle',
         '@id': `${url}#article`,
-        headline: MEMORY_PAGE_H1,
-        name: MEMORY_PAGE_TITLE,
-        description: MEMORY_PAGE_DESCRIPTION,
+        headline: a.h1,
+        name: a.title,
+        description: a.description,
         url,
         mainEntityOfPage: url,
         inLanguage: 'en',
         image: `${SITE_URL}/og/nexus-og.png`,
-        datePublished: MEMORY_PAGE_MODIFIED_ISO,
-        dateModified: MEMORY_PAGE_MODIFIED_ISO,
+        datePublished: a.modified,
+        dateModified: a.modified,
         author: publisher,
         publisher,
-        about: ['Claude Code memory', 'MCP memory server'],
+        about: a.about,
       },
       {
         '@type': 'FAQPage',
-        mainEntity: MEMORY_FAQ.map((f) => ({ '@type': 'Question', name: f.q, acceptedAnswer: { '@type': 'Answer', text: f.a } })),
+        mainEntity: a.faq.map((f) => ({ '@type': 'Question', name: f.q, acceptedAnswer: { '@type': 'Answer', text: f.a } })),
       },
       {
         '@type': 'BreadcrumbList',
         itemListElement: [
           { '@type': 'ListItem', position: 1, name: 'Nexus', item: `${SITE_URL}/` },
-          { '@type': 'ListItem', position: 2, name: 'Claude Code memory', item: url },
+          { '@type': 'ListItem', position: 2, name: a.crumb, item: url },
         ],
       },
     ],
   }
   const page = staticPage({
     url,
-    title: MEMORY_PAGE_TITLE,
-    description: MEMORY_PAGE_DESCRIPTION,
+    title: a.title,
+    description: a.description,
     ogType: 'article',
-    extraHead: [`<meta property="article:modified_time" content="${MEMORY_PAGE_MODIFIED_ISO}" />`, ldScript(ld)],
-    body: renderToStaticMarkup(createElement(MemoryPage)),
+    extraHead: [`<meta property="article:modified_time" content="${a.modified}" />`, ldScript(ld)],
+    body: renderToStaticMarkup(createElement(a.component)),
   })
-  const out = path.join(dist, `${MEMORY_PAGE_PATH.slice(1)}.html`)
+  const out = path.join(dist, `${a.path.slice(1)}.html`)
   writeFileSync(out, page)
   written.push(path.relative(root, out))
 }
+
+// The Claude Code memory guide (/claude-code-memory).
+writeArticle({
+  path: MEMORY_PAGE_PATH,
+  title: MEMORY_PAGE_TITLE,
+  description: MEMORY_PAGE_DESCRIPTION,
+  h1: MEMORY_PAGE_H1,
+  modified: MEMORY_PAGE_MODIFIED_ISO,
+  crumb: 'Claude Code memory',
+  about: ['Claude Code memory', 'MCP memory server'],
+  faq: MEMORY_FAQ.map((f) => ({ q: f.q, a: f.a })),
+  component: MemoryPage,
+})
+
+// Cursor vs Claude Code (/cursor-vs-claude-code).
+writeArticle({
+  path: CURSOR_PAGE_PATH,
+  title: CURSOR_PAGE_TITLE,
+  description: CURSOR_PAGE_DESCRIPTION,
+  h1: CURSOR_PAGE_H1,
+  modified: CURSOR_PAGE_MODIFIED_ISO,
+  crumb: 'Cursor vs Claude Code',
+  about: ['Cursor', 'Claude Code'],
+  faq: CURSOR_FAQ.map((f) => ({ q: f.q, a: f.a })),
+  component: CursorPage,
+})
 
 // The manifest is a build artefact only; don't publish it.
 if (existsSync(path.dirname(manifestPath))) rmSync(path.dirname(manifestPath), { recursive: true, force: true })
