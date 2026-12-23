@@ -39,7 +39,7 @@ test('the static pages are uploaded under clean URLs, listed in the sitemap and 
   const block = sh.match(/STATIC_PAGES=\(([^)]*)\)/)
   assert.ok(block, 'STATIC_PAGES array not found in deploy-frontend.sh')
   const pages = block[1].split(/\s+/).filter(Boolean).sort()
-  assert.deepEqual(pages, ['claude-code-memory', 'cursor-vs-claude-code', 'privacy', 'terms'])
+  assert.deepEqual(pages, ['claude-code-memory', 'codex-vs-claude-code', 'cursor-vs-claude-code', 'privacy', 'terms'])
   const sitemap = readFileSync(path.join(repo, 'frontend', 'public', 'sitemap.xml'), 'utf8')
   for (const p of pages) {
     assert.ok(sitemap.includes(`/${p}</loc>`), `${p} missing from sitemap.xml`)

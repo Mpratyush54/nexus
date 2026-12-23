@@ -573,3 +573,51 @@ test('the footer and the memory guide link to Cursor vs Claude Code; sitemap and
   assert.ok(read('public', 'sitemap.xml').includes('<loc>https://nexus.pratyushes.dev/cursor-vs-claude-code</loc>'))
   assert.ok(read('public', 'llms.txt').includes('https://nexus.pratyushes.dev/cursor-vs-claude-code'))
 })
+
+/* ---------- /codex-vs-claude-code (src/landing/codex-page.tsx) ---------- */
+
+test('Codex vs Claude Code: title, description, H1 and an opening that answers directly', async () => {
+  const m = await import('../src/landing/codex-page')
+  assert.ok(m.CODEX_PAGE_TITLE.length <= 60, `title is ${m.CODEX_PAGE_TITLE.length} chars`)
+  assert.ok(m.CODEX_PAGE_DESCRIPTION.length <= 160, `description is ${m.CODEX_PAGE_DESCRIPTION.length} chars`)
+  assert.match(m.CODEX_PAGE_TITLE, /^Codex vs Claude Code/)
+  const page = renderToStaticMarkup(createElement(m.CodexPage))
+  assert.equal(count(page, '<h1'), 1)
+  assert.match(page, /<h1>Codex vs Claude Code[^<]*<\/h1>/)
+  const lede = page.match(/<\/h1><p class="nx-article-lede">([^<]*)<\/p>/)?.[1] ?? ''
+  for (const part of ['Codex', 'Claude Code', 'terminal', 'AGENTS.md', 'Pick Codex', 'Pick Claude Code', 'both', 'memory']) assert.ok(lede.includes(part), `lede lacks ${part}`)
+  for (const id of ['compare', 'choose', 'both', 'nexus', 'faq']) assert.match(page, new RegExp(`<section id="${id}"`), id)
+  assert.match(page, /<aside id="data"/)
+  // Cites every source, and links to the memory guide, the Cursor article, the demo and the download.
+  for (const href of ['href="/"', 'href="/claude-code-memory"', 'href="/cursor-vs-claude-code"', 'href="/demo"', `href="${DOWNLOAD_URL}"`, ...Object.values(m.SOURCES).map((u) => `href="${u}"`)]) {
+    assert.ok(page.includes(href), href)
+  }
+})
+
+test('the Codex vs Claude Code table has two columns and nine rows, and never guesses', async () => {
+  const m = await import('../src/landing/codex-page')
+  assert.deepEqual([...m.COMPARE_COLUMNS], ['Codex (OpenAI)', 'Claude Code (Anthropic)'])
+  assert.equal(m.COMPARE_ROWS.length, 9)
+  const page = renderToStaticMarkup(createElement(m.CodexPage))
+  assert.equal(count(page, '<tr>'), 10)
+  assert.ok(!/encrypt|train|\d[\d,.]*\+? (users|developers|teams)/i.test(page))
+  // No model version names: they change too often to stay true.
+  assert.ok(!/GPT-\d|Opus|Sonnet|Haiku/.test(page))
+})
+
+test('the Codex vs Claude Code FAQ is emitted as FAQPage JSON-LD next to a TechArticle', async () => {
+  const src = read('scripts', 'prerender.tsx')
+  for (const part of ['CODEX_FAQ.map', 'CODEX_PAGE_PATH', 'CodexPage']) assert.ok(src.includes(part), part)
+  const m = await import('../src/landing/codex-page')
+  assert.ok(m.CODEX_FAQ.length >= 4 && m.CODEX_FAQ.length <= 6)
+  for (const q of ['Is Codex better than Claude Code?', 'Is Codex free?', 'Do Codex and Claude Code share memory?']) {
+    assert.ok(m.CODEX_FAQ.some((f) => f.q === q), q)
+  }
+})
+
+test('the footer links to Codex vs Claude Code; sitemap and llms.txt list it', () => {
+  const foot = html.match(/<footer[\s\S]*?<\/footer>/)?.[0] ?? ''
+  assert.ok(foot.includes('href="/codex-vs-claude-code"'), 'footer link missing')
+  assert.ok(read('public', 'sitemap.xml').includes('<loc>https://nexus.pratyushes.dev/codex-vs-claude-code</loc>'))
+  assert.ok(read('public', 'llms.txt').includes('https://nexus.pratyushes.dev/codex-vs-claude-code'))
+})

@@ -4,7 +4,8 @@
  * Also adds the landing stylesheet, font preload and JSON-LD, and writes the
  * static legal pages (dist/privacy.html, dist/terms.html), the Claude Code
  * memory guide (dist/claude-code-memory.html) and the Cursor vs Claude Code
- * article (dist/cursor-vs-claude-code.html).
+ * and Codex vs Claude Code articles (dist/cursor-vs-claude-code.html,
+ * dist/codex-vs-claude-code.html).
  */
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
@@ -13,6 +14,15 @@ import { createElement, type FunctionComponent } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { DESCRIPTION, DOWNLOAD_URL, FAQ, FEATURES, GITHUB_URL, LATEST_VERSION, SITE_URL } from '../src/landing/content'
 import { LandingPage } from '../src/landing/LandingPage'
+import {
+  CODEX_FAQ,
+  CODEX_PAGE_DESCRIPTION,
+  CODEX_PAGE_H1,
+  CODEX_PAGE_MODIFIED_ISO,
+  CODEX_PAGE_PATH,
+  CODEX_PAGE_TITLE,
+  CodexPage,
+} from '../src/landing/codex-page'
 import {
   CURSOR_FAQ,
   CURSOR_PAGE_DESCRIPTION,
@@ -153,7 +163,8 @@ for (const kind of ['privacy', 'terms'] as LegalKind[]) {
   written.push(path.relative(root, out))
 }
 
-// Article pages (/claude-code-memory, /cursor-vs-claude-code), each with
+// Article pages (/claude-code-memory, /cursor-vs-claude-code,
+// /codex-vs-claude-code), each with
 // TechArticle, FAQPage and breadcrumb structured data.
 function writeArticle(a: {
   path: string
@@ -237,6 +248,19 @@ writeArticle({
   about: ['Cursor', 'Claude Code'],
   faq: CURSOR_FAQ.map((f) => ({ q: f.q, a: f.a })),
   component: CursorPage,
+})
+
+// Codex vs Claude Code (/codex-vs-claude-code).
+writeArticle({
+  path: CODEX_PAGE_PATH,
+  title: CODEX_PAGE_TITLE,
+  description: CODEX_PAGE_DESCRIPTION,
+  h1: CODEX_PAGE_H1,
+  modified: CODEX_PAGE_MODIFIED_ISO,
+  crumb: 'Codex vs Claude Code',
+  about: ['Codex', 'Claude Code'],
+  faq: CODEX_FAQ.map((f) => ({ q: f.q, a: f.a })),
+  component: CodexPage,
 })
 
 // The manifest is a build artefact only; don't publish it.
