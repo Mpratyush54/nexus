@@ -6,7 +6,7 @@ The repository contains several clients and a mixture of film projects and Go de
 
 ## Decision
 
-Use a root directory map with separate guides in the frontend and video folders.
+Use a root directory map with separate guides in the frontend and video folders. Group the product spec and launch plan under `docs/plans/`. Leave both implementation plans at the root because historical references and CLI messages point there.
 
 ## Alternatives
 
