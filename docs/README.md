@@ -1,3 +1,10 @@
+# Nexus documentation
+
+- [Product spec draft](plans/product-spec-v1.md) and [beta launch plan](plans/beta-web-launch-plan.md)
+- [Desktop beta notes](desktop-beta-notes.md), [Windows installer](windows-installer.md) and [native app direction](native-app-direction.md)
+- [Browser to desktop execution](browser-desktop-execution.md), [teams and projects API](teams-projects-api.md) and [reliability](reliability.md)
+- [Issue history](issues/) and [architecture decisions](decisions/)
+
 # Decision Log Index
 
 Every critical decision must be logged in `docs/decisions/` with WHY.

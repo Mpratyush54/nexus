@@ -1,32 +1,19 @@
-# React + TypeScript + Vite
+# Nexus frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+This directory contains the React and TypeScript app and the marketing site. The [standalone dashboard](../web/) has its own setup.
 
-Currently, two official plugins are available:
+Run these commands from `frontend/` with Node.js and npm installed.
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
-
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `oxlint-tsgolint` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```sh
+npm ci
+npm run dev
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+Run `npm test` for the [component tests](tests/), `npm run lint` for Oxlint and `npm run build` to type-check, bundle and [prerender pages](scripts/prerender.tsx). Use `npm run preview` to inspect the built site.
+
+## Where to edit
+
+- Start with [the app entry point](src/main.tsx), [routes](src/routes/) and [pages](src/pages/).
+- Find shared UI in [components](src/components/), data access in [api](src/api/) and sign-in logic in [auth](src/auth/).
+- Change landing page code in [src/landing](src/landing/). Its published media lives in [public/landing](public/landing/). Editable film projects live under [videos](../videos/).
+- Review the [design notes](DESIGN.md) and [package scripts](package.json) before regenerating brand assets.
