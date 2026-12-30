@@ -133,10 +133,29 @@ nexus.pratyushes.dev {
 	# shell, as the S3 error document did. "/" is left alone so file_server
 	# answers it with index.html (the prerendered landing page), not the
 	# bare shell.
-	@spa {
+	# Keep @approutes in step with the top-level routes in
+	# frontend/src/App.tsx and the /demo branch in frontend/src/main.tsx.
+	@approutes path /app /app/* /login /signup /forgot-password /cli/auth /demo /demo/*
+	@page {
 		not path /
-		file {path} {path}.html /spa.html
+		file {path} {path}.html
 	}
-	rewrite @spa {file_match.relative}
-	file_server
+	@missing {
+		not path /
+		not file {path} {path}.html
+		not path /app /app/* /login /signup /forgot-password /cli/auth /demo /demo/*
+	}
+	# Any other path is a real 404 (not a soft 404 with the landing title):
+	# the shell still renders the app's "This page isn't here" screen.
+	handle @missing {
+		rewrite * /spa.html
+		file_server {
+			status 404
+		}
+	}
+	handle {
+		rewrite @page {file_match.relative}
+		rewrite @approutes /spa.html
+		file_server
+	}
 }
